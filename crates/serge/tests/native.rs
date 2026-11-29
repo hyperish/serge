@@ -407,3 +407,82 @@ fn components_rebuilt_by_their_props_start_over() {
         h.texts()
     );
 }
+
+/// Measures scene production while scrolling and editing a row in a Korean list.
+#[test]
+#[ignore = "release timing"]
+fn scrolling_list_frames() {
+    let title = signal(String::from("수정 전"));
+    let h = Headless::new(480.0, 320.0, move || {
+        ui! {
+            Stack {
+                Text { "{title()}" }
+                for i in 0..256 {
+                    key: *i,
+                    Text { "프로젝트 목록 {i}" }
+                }
+            }
+        }
+    });
+    let mut samples = Vec::new();
+    let mut frames = Vec::new();
+    let mut checksum = 0u64;
+    let mut renderer = serge_native_cpu::CpuRenderer::new();
+    for i in 0..1100 {
+        if i % 20 == 0 {
+            title.set(format!("수정한 프로젝트 {i}"));
+        }
+        h.ui().scroll(if i % 120 < 60 { 2.0 } else { -2.0 });
+        let start = std::time::Instant::now();
+        let scene = std::hint::black_box(h.settle());
+        if i >= 100 {
+            samples.push(start.elapsed().as_nanos());
+        }
+        let frame = renderer.render(&scene, 480, 320, 1.0);
+        if i >= 100 {
+            frames.push(start.elapsed().as_nanos());
+        }
+        if i % 100 == 0 {
+            for byte in frame.rgba {
+                checksum = checksum.wrapping_mul(31).wrapping_add(u64::from(byte));
+            }
+        }
+    }
+    assert!(h.shows("수정한 프로젝트 1080"));
+    frames.sort_unstable();
+    println!(
+        "CPU frame ns p50={} p99={} checksum={checksum}",
+        frames[500], frames[990]
+    );
+    samples.sort_unstable();
+    println!(
+        "frame production ns p50={} p99={}",
+        samples[500], samples[990]
+    );
+}
+
+#[test]
+fn scrolling_after_an_edit_matches_a_fresh_layout() {
+    let label = signal(String::from("첫 줄"));
+    let h = Headless::new(140.0, 72.0, move || {
+        ui! {
+            Stack {
+                Text { "{label()}" }
+                for i in 0..12 {
+                    key: *i,
+                    Text { "프로젝트 {i}" }
+                }
+            }
+        }
+    });
+    let original = h.settle();
+    label.set("새 줄로 넘어가는 긴 제목 ".repeat(8));
+    let edited = h.settle();
+    assert_ne!(original, edited);
+    h.ui().scroll(28.0);
+    let scrolled = h.settle();
+    assert_ne!(edited, scrolled);
+    h.ui().resize(141.0, 72.0);
+    h.ui().resize(140.0, 72.0);
+    assert_eq!(scrolled, h.settle());
+}
