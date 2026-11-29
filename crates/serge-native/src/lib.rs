@@ -176,6 +176,7 @@ impl Ui {
         if tree.origin != origin || tree.size != size {
             tree.origin = origin;
             tree.size = size;
+            tree.layout_dirty = true;
             tree.dirty = true;
         }
     }
@@ -183,7 +184,7 @@ impl Ui {
     /// Whether something changed since the last [`frame`](Self::frame).
     pub fn needs_frame(&self) -> bool {
         let t = self.shared.tree.borrow();
-        t.dirty || self.frame_sources_changed(&t)
+        t.dirty || t.layout_dirty || self.frame_sources_changed(&t)
     }
 
     fn frame_sources_changed(&self, t: &Tree) -> bool {
@@ -241,6 +242,9 @@ impl Ui {
         for _ in 0..3 {
             let resized = {
                 let mut t = self.shared.tree.borrow_mut();
+                if !std::mem::take(&mut t.layout_dirty) {
+                    break;
+                }
                 let mut text = self.text.borrow_mut();
                 scene::layout(&mut t, &mut text)
             };

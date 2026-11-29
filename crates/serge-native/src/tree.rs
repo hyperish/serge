@@ -96,6 +96,7 @@ pub(crate) struct Tree {
     next_access_id: u64,
     pub root: usize,
     pub dirty: bool,
+    pub layout_dirty: bool,
     pub focus: Option<usize>,
     pub hover: Option<usize>,
     pub pressed: Option<usize>,
@@ -115,6 +116,7 @@ impl Tree {
             next_access_id: 1,
             root: 0,
             dirty: true,
+            layout_dirty: true,
             focus: None,
             hover: None,
             pressed: None,
@@ -171,6 +173,7 @@ impl Tree {
         if let Some(p) = parent.and_then(|p| self.node_mut(p)) {
             p.children.push(id);
         }
+        self.layout_dirty = true;
         self.dirty = true;
         id
     }
@@ -200,6 +203,7 @@ impl Tree {
             }
         }
         self.free.push(id);
+        self.layout_dirty = true;
         self.dirty = true;
     }
 
@@ -224,6 +228,7 @@ pub(crate) struct Shared {
 impl Shared {
     pub fn changed(&self) {
         if let Ok(mut t) = self.tree.try_borrow_mut() {
+            t.layout_dirty = true;
             t.dirty = true;
         }
         let r = self.request_frame.borrow().clone();
