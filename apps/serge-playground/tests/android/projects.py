@@ -103,6 +103,12 @@ def exercise(adb, server_binary, apk):
             device("reverse", "--no-rebind", "tcp:3000", f"tcp:{port}")
             reverse = True
             device("install", "--no-incremental", "-r", apk)
+            # A cold Google APIs image can report its launcher as not
+            # responding while the playground is in front, and that dialog
+            # takes the next touch (a lost Increment tap). Suppress system
+            # error dialogs on this dedicated emulator; node() still handles
+            # the dialog on images that ignore the setting.
+            device("shell", "settings", "put", "global", "hide_error_dialogs", "1")
             device("shell", "am", "force-stop", PKG)
             device("shell", "input", "keyevent", "KEYCODE_WAKEUP")
             device("shell", "wm", "dismiss-keyguard")
@@ -137,6 +143,8 @@ def exercise(adb, server_binary, apk):
             with sqlite3.connect(db) as cx:
                 assert cx.execute("SELECT owner,title FROM projects").fetchall() == [("demo", "AndroidProject")]
             print("Android touch, accessibility, IME, suspend/resume, guarded save, reload, refusal and SQLite passed.")
+            anrs = device("logcat", "-d", "-b", "events", "-s", "am_anr").decode(errors="replace").count("am_anr")
+            print(f"System ANRs during the run: {anrs}")
         except Exception as error:
             if isinstance(error, subprocess.CalledProcessError) and error.output:
                 print(error.output.decode(errors="replace"), file=sys.stderr)
