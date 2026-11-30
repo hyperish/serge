@@ -154,7 +154,7 @@ pub fn ExportIsland(state: ExportStatus) -> LiveActivity {
 }
 ```
 
-위 예제의 `#[ios::live_activity]`와 `#[android::widget]`는 정적 뷰를 플랫폼 코드로 컴파일합니다. `[package.metadata.serge]`에 `widgets = ["src/platform_widgets.rs"]`와 Android 라이브러리의 `android_package`를 선언하면 `hyve build`가 생성합니다. 결과는 `target/serge-widgets/<패키지>/current`에 기록된 세대 디렉터리에 있습니다. 빌드는 새 세대를 공개한 뒤 현재 세대와 직전 세대(호스트 빌드가 아직 읽고 있을 수 있음)를 남기고, 10분 넘게 바뀌지 않은 옛 세대를 지웁니다(제안, 2026-11-30). iOS 디렉터리는 ActivityAttributes·SwiftUI 화면·WidgetBundle 진입점을 담습니다. Android 디렉터리는 Glance 위젯·수신기·매니페스트·리소스를 담은 Gradle 라이브러리입니다. 호스트는 선언 함수를 호출해 얻은 `PlatformWidget.state_json`을 전달합니다. JSON에는 뷰에서 참조하는 필드만 실립니다. [실행 예제](../apps/serge-playground/src/platform_widgets.rs) · [코드 생성 테스트](../apps/serge-cli/tests/widgets.rs)
+위 예제의 `#[ios::live_activity]`와 `#[android::widget]`는 정적 뷰를 플랫폼 코드로 컴파일합니다. `[package.metadata.serge]`에 `widgets = ["src/platform_widgets.rs"]`와 Android 라이브러리의 `android_package`를 선언하면 `hyve build`가 생성합니다. 결과는 `target/serge-widgets/<패키지>/current`에 기록된 세대 디렉터리에 있습니다. 빌드는 새 세대를 공개한 뒤 현재 세대와 직전 세대(호스트 빌드가 아직 읽고 있을 수 있음)를 남기고, 10분 넘게 바뀌지 않은 옛 세대를 지웁니다(확정, 2026-11-30). iOS 디렉터리는 ActivityAttributes·SwiftUI 화면·WidgetBundle 진입점을 담습니다. Android 디렉터리는 Glance 위젯·수신기·매니페스트·리소스를 담은 Gradle 라이브러리입니다. 호스트는 선언 함수를 호출해 얻은 `PlatformWidget.state_json`을 전달합니다. JSON에는 뷰에서 참조하는 필드만 실립니다. [실행 예제](../apps/serge-playground/src/platform_widgets.rs) · [코드 생성 테스트](../apps/serge-cli/tests/widgets.rs)
 
 > 위 `ui!` 5대 최소 문법과 `feature()`/`#[component]` 분리는 확정 규격이며, 잔여 타깃 확장 세부 사항은 [`04-open-questions.md`](04-open-questions.md)에서 추적합니다.
 
