@@ -53,37 +53,91 @@ fn relative_path(from: &str, to: &str) -> String {
 fn references(source: &str, from: &str, to: &str) -> Vec<(String, String, String)> {
     let relative = relative_path(from, to);
     let mut found: Vec<(String, String, String)> = Vec::new();
-    let mut add = |left: &str, path: &str, right: &str| {
+    let push =
+        |found: &mut Vec<(String, String, String)>, needle: &str, left: &str, right: &str| {
+            if !found.iter().any(|(n, _, _)| n == needle) {
+                found.push((needle.into(), left.into(), right.into()));
+            }
+        };
+    let add = |found: &mut Vec<_>, left: &str, path: &str, right: &str| {
         let needle = format!("{left}{path}{right}");
-        if source.contains(&needle) && !found.iter().any(|(n, _, _)| *n == needle) {
-            found.push((needle, left.into(), right.into()));
+        if source.contains(&needle) {
+            push(found, &needle, left, right);
         }
     };
     for path in [format!("/{to}"), format!("./{relative}")] {
         for (left, right) in [("\"", "\""), ("'", "'"), ("url(", ")")] {
-            add(left, &path, right);
+            add(&mut found, left, &path, right);
         }
     }
     // A bare relative path is a URL in CSS and manifests wherever it is
     // quoted. In script and markup any quoted string (a download name, a
-    // key) could equal it, so there it counts only where a URL is expected.
+    // key) could equal it, so there it counts only where a URL goes: after
+    // a URL attribute or property (`src`, `href`, `poster`, `action`,
+    // `formaction`, `data-*src`) and `=`, or as the first argument of a URL
+    // API (`new URL`, `fetch`, workers, `import()`, `importScripts`,
+    // `Audio`, `EventSource`, `serviceWorker.register`, CSS `url`).
     let lower = from.to_ascii_lowercase();
     if [".js", ".mjs", ".html"]
         .iter()
         .any(|ext| lower.ends_with(ext))
     {
-        for q in ["\"", "'"] {
-            for context in ["src=", "href=", "poster=", "new URL(", "url("] {
-                add(&format!("{context}{q}"), &relative, q);
+        for q in ['"', '\''] {
+            let quoted = format!("{q}{relative}{q}");
+            for (at, _) in source.match_indices(&quoted) {
+                if let Some(start) = url_position(&source[..at]) {
+                    let needle = &source[start..at + quoted.len()];
+                    push(&mut found, needle, &source[start..=at], &q.to_string());
+                }
             }
         }
-        add("url(", &relative, ")");
+        add(&mut found, "url(", &relative, ")");
     } else {
         for (left, right) in [("\"", "\""), ("'", "'"), ("url(", ")")] {
-            add(left, &relative, right);
+            add(&mut found, left, &relative, right);
         }
     }
     found
+}
+
+/// Where the text before a quoted string makes it a URL, the byte offset at
+/// which that context starts (the attribute, property or callee name).
+fn url_position(before: &str) -> Option<usize> {
+    let trimmed = before.trim_end();
+    let (rest, call) = match trimmed.strip_suffix('=') {
+        Some(rest) => (rest, false),
+        None => (trimmed.strip_suffix('(')?, true),
+    };
+    let rest = rest.trim_end();
+    let name_start = rest
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.' | '-'))
+        .last()
+        .map(|(i, _)| i)?;
+    let name = &rest[name_start..];
+    let ok = if call {
+        let last = name.rsplit('.').next().unwrap_or(name);
+        matches!(
+            last,
+            "URL"
+                | "fetch"
+                | "Worker"
+                | "SharedWorker"
+                | "import"
+                | "importScripts"
+                | "Audio"
+                | "EventSource"
+                | "url"
+        ) || name.ends_with("serviceWorker.register")
+    } else {
+        let last = name.rsplit(['.', '-']).next().unwrap_or(name);
+        matches!(
+            last.to_ascii_lowercase().as_str(),
+            "src" | "href" | "poster" | "action" | "formaction"
+        )
+    };
+    ok.then_some(name_start)
 }
 
 struct Assets {
@@ -427,15 +481,26 @@ mod reference_tests {
 
     #[test]
     fn bare_paths_in_script_and_markup_count_only_where_a_url_goes() {
-        let js = r#"a.download = "logo.png"; const u = new URL('logo.png', import.meta.url); img.src="logo.png";"#;
+        let js = r#"a.download = "logo.png"; if (name == "logo.png") {} const u = new URL('logo.png', import.meta.url); img.src="logo.png"; el.src = "logo.png"; fetch( "logo.png" ); new Worker("logo.png"); navigator.serviceWorker.register('logo.png'); log("logo.png");"#;
         assert_eq!(
             needles(js, "app.js", "logo.png"),
-            ["src=\"logo.png\"", "new URL('logo.png'"]
+            [
+                "img.src=\"logo.png\"",
+                "el.src = \"logo.png\"",
+                "fetch( \"logo.png\"",
+                "Worker(\"logo.png\"",
+                "URL('logo.png'",
+                "navigator.serviceWorker.register('logo.png'",
+            ]
         );
-        let html = r#"<img src="logo.png"><meta name="k" content="logo.png"><a href='logo.png'>"#;
+        let html = r#"<img src="logo.png"><meta name="k" content="logo.png"><a href = 'logo.png'><img data-src="logo.png">"#;
         assert_eq!(
             needles(html, "index.html", "logo.png"),
-            ["src=\"logo.png\"", "href='logo.png'"]
+            [
+                "src=\"logo.png\"",
+                "data-src=\"logo.png\"",
+                "href = 'logo.png'"
+            ]
         );
         // Explicit forms stay references anywhere.
         assert_eq!(
