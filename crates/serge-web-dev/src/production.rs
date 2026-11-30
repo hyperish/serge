@@ -527,3 +527,45 @@ mod reference_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod asset_tests {
+    use super::{Assets, BTreeMap, HashSet, fs};
+
+    /// The written script carries each dependency's hashed URL where a URL
+    /// goes and leaves the same path elsewhere as it was.
+    #[test]
+    fn scripts_are_written_with_hashed_urls_in_url_positions() {
+        let stage = tempfile::tempdir().unwrap();
+        let script = r#"fetch( "data.json"); new Worker("worker.js"); el.src = "logo.png"; const u = new URL('logo.png', import.meta.url); const name = "logo.png"; a.download = "data.json";"#;
+        let mut assets = Assets {
+            raw: BTreeMap::from([
+                ("app.js".to_owned(), script.as_bytes().to_vec()),
+                ("data.json".to_owned(), b"{}".to_vec()),
+                ("worker.js".to_owned(), b"postMessage(1)".to_vec()),
+                ("logo.png".to_owned(), vec![0x89, b'P', b'N', b'G']),
+            ]),
+            output: BTreeMap::new(),
+            active: HashSet::new(),
+            stage: stage.path().into(),
+        };
+        let url = assets.write("app.js").unwrap();
+        let written = fs::read_to_string(stage.path().join(&url[1..])).unwrap();
+        let [data, worker, logo] = ["data.json", "worker.js", "logo.png"].map(|n| {
+            let asset = assets.output.get(n);
+            asset
+                .unwrap_or_else(|| panic!("{n} was not rewritten: {written}"))
+                .url
+                .clone()
+        });
+        for u in [&data, &worker, &logo] {
+            assert!(u.starts_with("/assets/"), "{u}");
+        }
+        assert_eq!(
+            written,
+            format!(
+                r#"fetch( "{data}"); new Worker("{worker}"); el.src = "{logo}"; const u = new URL('{logo}', import.meta.url); const name = "logo.png"; a.download = "data.json";"#
+            )
+        );
+    }
+}
