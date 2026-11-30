@@ -52,13 +52,35 @@ fn relative_path(from: &str, to: &str) -> String {
 // and CSS url(). Untouched external URLs keep their original origin.
 fn references(source: &str, from: &str, to: &str) -> Vec<(String, String, String)> {
     let relative = relative_path(from, to);
-    let mut found = Vec::new();
-    for path in [format!("/{to}"), format!("./{relative}"), relative] {
+    let mut found: Vec<(String, String, String)> = Vec::new();
+    let mut add = |left: &str, path: &str, right: &str| {
+        let needle = format!("{left}{path}{right}");
+        if source.contains(&needle) && !found.iter().any(|(n, _, _)| *n == needle) {
+            found.push((needle, left.into(), right.into()));
+        }
+    };
+    for path in [format!("/{to}"), format!("./{relative}")] {
         for (left, right) in [("\"", "\""), ("'", "'"), ("url(", ")")] {
-            let needle = format!("{left}{path}{right}");
-            if source.contains(&needle) {
-                found.push((needle, left.into(), right.into()));
+            add(left, &path, right);
+        }
+    }
+    // A bare relative path is a URL in CSS and manifests wherever it is
+    // quoted. In script and markup any quoted string (a download name, a
+    // key) could equal it, so there it counts only where a URL is expected.
+    let lower = from.to_ascii_lowercase();
+    if [".js", ".mjs", ".html"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+    {
+        for q in ["\"", "'"] {
+            for context in ["src=", "href=", "poster=", "new URL(", "url("] {
+                add(&format!("{context}{q}"), &relative, q);
             }
+        }
+        add("url(", &relative, ")");
+    } else {
+        for (left, right) in [("\"", "\""), ("'", "'"), ("url(", ")")] {
+            add(left, &relative, right);
         }
     }
     found
@@ -390,4 +412,53 @@ pub fn build_production(
     )?;
     atomic_file(&dir.join("serge-bundle.json"), &json)?;
     Ok(Bundle { dir })
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::references;
+
+    fn needles(source: &str, from: &str, to: &str) -> Vec<String> {
+        references(source, from, to)
+            .into_iter()
+            .map(|(n, _, _)| n)
+            .collect()
+    }
+
+    #[test]
+    fn bare_paths_in_script_and_markup_count_only_where_a_url_goes() {
+        let js = r#"a.download = "logo.png"; const u = new URL('logo.png', import.meta.url); img.src="logo.png";"#;
+        assert_eq!(
+            needles(js, "app.js", "logo.png"),
+            ["src=\"logo.png\"", "new URL('logo.png'"]
+        );
+        let html = r#"<img src="logo.png"><meta name="k" content="logo.png"><a href='logo.png'>"#;
+        assert_eq!(
+            needles(html, "index.html", "logo.png"),
+            ["src=\"logo.png\"", "href='logo.png'"]
+        );
+        // Explicit forms stay references anywhere.
+        assert_eq!(
+            needles(r#"x = "./logo.png""#, "app.js", "logo.png"),
+            ["\"./logo.png\""]
+        );
+        assert_eq!(
+            needles(r#"x = "/logo.png""#, "app.js", "logo.png"),
+            ["\"/logo.png\""]
+        );
+    }
+
+    #[test]
+    fn bare_paths_in_styles_and_manifests_stay_references() {
+        let css = r#"@import "theme.css"; .a { background: url(theme.css) }"#;
+        assert_eq!(
+            needles(css, "app.css", "theme.css"),
+            ["\"theme.css\"", "url(theme.css)"]
+        );
+        let manifest = r#"{"icons":[{"src":"icon.png"}]}"#;
+        assert_eq!(
+            needles(manifest, "app.webmanifest", "icon.png"),
+            ["\"icon.png\""]
+        );
+    }
 }
