@@ -188,15 +188,49 @@ pub(super) fn generate(app: &Package, target: &Path) -> Result<Option<PathBuf>, 
         stage.path().file_name().unwrap().to_string_lossy()
     )
     .map_err(|e| e.to_string())?;
+    let previous = fs::read_to_string(dir.join("current"))
+        .ok()
+        .map(|s| s.trim().to_owned());
     let published = stage.keep();
     if let Err(error) = pointer.persist(dir.join("current")) {
         let _ = fs::remove_dir_all(published);
         return Err(error.to_string());
     }
+    prune(&dir, &published, previous.as_deref());
     eprintln!(
         "hyve-serge: {} platform widgets → {}",
         app.name,
         published.display()
     );
     Ok(Some(published))
+}
+
+/// Removes generations nothing should still read: not the new one, not the
+/// one before it (a host build may be reading it), and only once untouched
+/// for a while, since a concurrent build's staging directory looks the same.
+fn prune(dir: &Path, published: &Path, previous: Option<&str>) {
+    const GRACE: std::time::Duration = std::time::Duration::from_secs(600);
+    let new = published.file_name();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        if !text.starts_with("generation-")
+            || Some(name.as_os_str()) == new
+            || Some(text.as_ref()) == previous
+        {
+            continue;
+        }
+        let idle = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= GRACE);
+        if idle {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
