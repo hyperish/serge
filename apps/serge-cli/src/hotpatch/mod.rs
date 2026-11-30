@@ -323,12 +323,33 @@ pub(super) fn serve(ws: &Workspace, opts: &Opts, window: &Window) -> Result<(), 
                     rebuild = true;
                     continue;
                 };
-                let (Ok(before), Ok(current), Ok(hotpatch)) = (
+                let (before, current, hotpatch) = match (
                     resolved.stamp(),
                     resolved.snapshot(ws, &opts.features),
                     enabled(ws),
-                ) else {
-                    continue;
+                ) {
+                    (Ok(before), Ok(current), Ok(hotpatch)) => (before, current, hotpatch),
+                    (stamp, snapshot, hotpatch) => {
+                        // The build succeeded but its inputs could not be
+                        // read back (a file vanished mid-walk, hyve.toml was
+                        // half-saved): say so instead of leaving stale code
+                        // running silently, and retry once. A lasting failure
+                        // waits for the next edit rather than rebuilding in a
+                        // loop.
+                        let why = match (stamp, snapshot, hotpatch) {
+                            (Err(e), _, _) => e.to_string(),
+                            (_, Err(f), _) | (_, _, Err(f)) => match f {
+                                Fail::Usage(m) => m,
+                                Fail::Error(e) => e.message,
+                            },
+                            _ => unreachable!("one of them failed"),
+                        };
+                        eprintln!(
+                            "hyve-serge: reading the app's inputs after the build failed ({why}); keeping the current window"
+                        );
+                        rebuild = !must_rebuild;
+                        continue;
+                    }
                 };
                 inputs = resolved;
                 snapshot = current;
