@@ -165,3 +165,66 @@ fn build_emits_platform_sources_and_keeps_a_valid_generation_on_error() {
         assert_eq!(fs::read_to_string(&pointer).unwrap(), first);
     }
 }
+
+/// Each build publishes a generation; older ones are removed once idle,
+/// keeping the current one and the one before it.
+#[test]
+fn repeated_builds_keep_the_current_and_previous_generations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("Cargo.toml"),"[package]\nname='widget-prune'\nversion='0.1.0'\nedition='2024'\n[package.metadata.serge]\nwidgets=['src/lib.rs']\nandroid_package='org.example.status'\n[workspace]\n").unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        include_str!("../../serge-playground/src/platform_widgets.rs"),
+    )
+    .unwrap();
+    let output = root.join("target/serge-widgets/widget-prune");
+    let build = || {
+        let done = Command::new(env!("CARGO_BIN_EXE_hyve-serge"))
+            .args(["build", "--debug", "-p", "widget-prune"])
+            .current_dir(root)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        fs::read_to_string(output.join("current"))
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    let generations = || {
+        let mut names: Vec<_> = fs::read_dir(&output)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("generation-"))
+            .collect();
+        names.sort();
+        names
+    };
+    for _ in 0..3 {
+        build();
+    }
+    // Recent generations stay: a concurrent build's staging looks the same.
+    assert_eq!(generations().len(), 3);
+    let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for name in generations() {
+        fs::File::open(output.join(name))
+            .unwrap()
+            .set_modified(an_hour_ago)
+            .unwrap();
+    }
+    let previous = fs::read_to_string(output.join("current"))
+        .unwrap()
+        .trim()
+        .to_owned();
+    let current = build();
+    let mut expected = vec![previous, current];
+    expected.sort();
+    assert_eq!(generations(), expected);
+}
