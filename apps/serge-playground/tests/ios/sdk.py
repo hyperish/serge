@@ -152,10 +152,13 @@ def verify(root):
             else:
                 print(f"PASS {runtime} {name}", flush=True)
 
-        def native(mode):
+        def launch(mode):
             subprocess.run(["xcrun", "simctl", "terminate", udid, package], capture_output=True)
             sim("launch", udid, package, env=dict(os.environ, SIMCTL_CHILD_SERGE_IOS_PROBE=mode,
                                                   SIMCTL_CHILD_HYPERISH_RENDER_BACKEND="cpu"))
+
+        def native(mode):
+            launch(mode)
             if mode == "widgets":
                 assert receipt(data, mode) == "published"
                 group = Path(sim("get_app_container", udid, package, info["SergeWidgetAppGroup"]))
@@ -184,6 +187,18 @@ def verify(root):
         subprocess.run(["xcrun", "simctl", "terminate", udid, package], capture_output=True)
         def run_ui():
             subprocess.run(["applesimutils", "--byId", udid, "--biometricEnrollment", "YES"], check=True)
+            # Enrollment reaches LocalAuthentication asynchronously; the UI
+            # suite's biometric test must not start before the app sees it.
+            until = time.monotonic() + 30
+            while True:
+                (data / "tmp/serge-biometric-none.txt").unlink(missing_ok=True)
+                launch("biometric-none")
+                if receipt(data, "biometric-none") == "enrolled":
+                    break
+                if time.monotonic() > until:
+                    raise RuntimeError("the simulator did not report biometric enrollment within 30 s")
+                time.sleep(1)
+            subprocess.run(["xcrun", "simctl", "terminate", udid, package], capture_output=True)
             code = ui_suite(root, udid, package, data)
             assert code == 0, f"xcodebuild test exited {code}"
         check("XCUITest", run_ui)

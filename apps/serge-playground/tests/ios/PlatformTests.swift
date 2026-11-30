@@ -63,12 +63,22 @@ final class PlatformTests: XCTestCase {
 
     func testShare() throws {
         start("share")
-        tap(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch)
+        // The first share sheet on a fresh simulator loads its extensions slowly.
+        let copy = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 45), app.debugDescription)
         try Data().write(to: signals.appendingPathComponent("share-tapped"), options: .atomic)
         let copied = signals.appendingPathComponent("share-copied")
         let predicate = NSPredicate { _, _ in FileManager.default.fileExists(atPath: copied.path) }
-        let clipboard = XCTNSPredicateExpectation(predicate: predicate, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [clipboard], timeout: 45), .completed, app.debugDescription)
+        // A tap while the sheet is still animating in is lost, and the sheet
+        // stays open. Copying the same text again is harmless.
+        let until = Date().addingTimeInterval(45)
+        var done = false
+        while !done && Date() < until {
+            if copy.exists && copy.isHittable { copy.tap() }
+            let clipboard = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+            done = XCTWaiter.wait(for: [clipboard], timeout: 5) == .completed
+        }
+        XCTAssertTrue(done, app.debugDescription)
         start("read-shared")
         completed("read-shared")
     }
@@ -131,7 +141,13 @@ final class PlatformTests: XCTestCase {
         tap(search)
         search.typeText("ios-sdk")
         let matches = items.matching(NSPredicate(format: "label ==[c] %@ OR label == %@", "ios-sdk", "ExportHome"))
-        let galleryItem = matches.allElementsBoundByIndex.first { $0.elementType != .icon && $0.isHittable }
+        // Search results appear after typing settles.
+        var galleryItem: XCUIElement?
+        let listed = Date().addingTimeInterval(12)
+        repeat {
+            galleryItem = matches.allElementsBoundByIndex.first { $0.elementType != .icon && $0.isHittable }
+            if galleryItem == nil { Thread.sleep(forTimeInterval: 0.5) }
+        } while galleryItem == nil && Date() < listed
         XCTAssertNotNil(galleryItem, board.debugDescription)
         if let item = galleryItem { tap(item) }
         let add = board.buttons.matching(NSPredicate(format: "label ENDSWITH[c] %@", "Add Widget")).firstMatch
