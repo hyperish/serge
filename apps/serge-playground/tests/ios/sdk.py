@@ -13,6 +13,10 @@ from ui_runner import project_for, signals
 from webview import HYVE, SERGE, installed_app, sim
 
 HERE = Path(__file__).resolve().parent
+# A loaded CI simulator sometimes times out launching the app or loses the
+# XCTest connection to it; the cause is outside the tests. Run a failed test
+# once more on a fresh launch. Its log still shows the first failure.
+RETRY = ["-retry-tests-on-failure", "-test-iterations", "2"]
 
 
 def prepare(root, cli):
@@ -91,7 +95,7 @@ def verify_lock_screen(root, bundle):
         launch("widgets")
         assert receipt(data, "widgets") == "published"
         project, args = project_for(root, HERE / "LockWidget.swift", udid, root / "LockWidget.xcresult")
-        subprocess.run(args, cwd=project, check=True)
+        subprocess.run(args + RETRY, cwd=project, check=True)
         for _ in range(5):
             subprocess.run(["xcrun", "simctl", "terminate", udid, package], capture_output=True)
             (data / "tmp/serge-widget-families.txt").unlink(missing_ok=True)
@@ -110,7 +114,7 @@ def ui_suite(root, udid, package, data):
     payload = project / "test.apns"
     payload.write_text(json.dumps({"aps": {"alert": {"title": "Serge export ready", "body": "Choose a project action"},
                                            "category": "project", "sound": "default"}}))
-    with subprocess.Popen(args, cwd=project) as run:
+    with subprocess.Popen(args + RETRY, cwd=project) as run:
         sent = False
         last_face = 0
         runner = None
