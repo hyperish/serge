@@ -80,6 +80,24 @@ hyve = {{path = "{ROOT.parent / 'hyve/crates/hyve'}"}}
                 typed = wait_for(r"RENDER (\d+) typed 29 1")[1]
                 assert typed != rebuilt
                 print("invalid edit retained the window; full rebuild restored the counter; type change reset it", flush=True)
+                # The build succeeds but hyve.toml cannot be read back (a
+                # half-saved file): the stage says so, retries once and keeps
+                # the window until the next edit.
+                unread = r"reading the app's inputs after the build failed \(serge\.native_hotpatch must be a boolean\); keeping the current window"
+                start = len(log.read_text(errors="replace"))
+                (app / "hyve.toml").write_text('[serge]\nnative_hotpatch = "yes"\n')
+                main.write_text(source(29, "u32", "unread"))
+                first = start + wait_for(unread, start).end()
+                retried = first + wait_for(unread, first).end()
+                time.sleep(5)
+                after = log.read_text(errors="replace")[start:]
+                assert len(re.findall(unread, after)) == 2, f"expected one retry: {after[-2000:]}"
+                assert not re.search(r"RENDER \d+ unread", after), f"a window ran the unread build: {after[-2000:]}"
+                os.kill(int(typed), 0)
+                (app / "hyve.toml").write_text("[serge]\nnative_hotpatch = true\n")
+                restored = wait_for(r"RENDER (\d+) unread 29 1", retried)[1]
+                assert restored != typed
+                print("unreadable inputs after a build kept the window and retried once; the next edit rebuilt", flush=True)
             finally:
                 proc.stdin.close()
                 try: proc.wait(timeout=10)
