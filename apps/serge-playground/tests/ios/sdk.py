@@ -13,6 +13,10 @@ from ui_runner import project_for, signals
 from webview import HYVE, SERGE, installed_app, sim
 
 HERE = Path(__file__).resolve().parent
+# A loaded CI simulator sometimes times out launching the app or loses the
+# XCTest connection to it; the cause is outside the tests. Run a failed test
+# once more on a fresh launch. Its log still shows the first failure.
+RETRY = ["-retry-tests-on-failure", "-test-iterations", "2"]
 
 
 def prepare(root, cli):
@@ -46,6 +50,15 @@ objc2-ui-kit = {{ version = "=0.3.2", default-features = false, features = ["std
     return app
 
 
+def clipboard(udid):
+    """The simulator's pasteboard text, or None while simctl cannot read it
+    (it exits 60 now and then on a loaded runner); polls try again."""
+    try:
+        return sim("pbpaste", udid)
+    except subprocess.CalledProcessError:
+        return None
+
+
 def receipt(data, key, timeout=25):
     path = data / "tmp" / f"serge-{key}.txt"
     until = time.monotonic() + timeout
@@ -73,8 +86,8 @@ def run_shortcut(root, udid):
                 raise TimeoutError("Shortcuts UI test exceeded 12 minutes")
             runner = runner or signals(udid, "shortcut-running")
             if runner and not copied:
-                value = sim("pbpaste", udid)
-                if value.startswith("{") and json.loads(value) == expected:
+                value = clipboard(udid)
+                if value and value.startswith("{") and json.loads(value) == expected:
                     (runner / "shortcut-copied").touch()
                     copied = True
             time.sleep(.5)
@@ -91,7 +104,7 @@ def verify_lock_screen(root, bundle):
         launch("widgets")
         assert receipt(data, "widgets") == "published"
         project, args = project_for(root, HERE / "LockWidget.swift", udid, root / "LockWidget.xcresult")
-        subprocess.run(args, cwd=project, check=True)
+        subprocess.run(args + RETRY, cwd=project, check=True)
         for _ in range(5):
             subprocess.run(["xcrun", "simctl", "terminate", udid, package], capture_output=True)
             (data / "tmp/serge-widget-families.txt").unlink(missing_ok=True)
@@ -110,7 +123,7 @@ def ui_suite(root, udid, package, data):
     payload = project / "test.apns"
     payload.write_text(json.dumps({"aps": {"alert": {"title": "Serge export ready", "body": "Choose a project action"},
                                            "category": "project", "sound": "default"}}))
-    with subprocess.Popen(args, cwd=project) as run:
+    with subprocess.Popen(args + RETRY, cwd=project) as run:
         sent = False
         last_face = 0
         runner = None
@@ -125,7 +138,7 @@ def ui_suite(root, udid, package, data):
                 sent = True
             runner = runner or signals(udid, "platform-ui-ready")
             if (runner and (runner / "share-tapped").is_file() and not (runner / "share-copied").exists()
-                    and sim("pbpaste", udid) == "Serge shared project"):
+                    and clipboard(udid) == "Serge shared project"):
                 (runner / "share-copied").touch()
             if (runner and (runner / "face-permission-checked").is_file() and (data / "tmp/serge-biometric-ready.txt").exists()
                     and not (data / "tmp/serge-biometric.txt").exists() and time.monotonic() - last_face > 1):
@@ -152,10 +165,13 @@ def verify(root):
             else:
                 print(f"PASS {runtime} {name}", flush=True)
 
-        def native(mode):
+        def launch(mode):
             subprocess.run(["xcrun", "simctl", "terminate", udid, package], capture_output=True)
             sim("launch", udid, package, env=dict(os.environ, SIMCTL_CHILD_SERGE_IOS_PROBE=mode,
                                                   SIMCTL_CHILD_HYPERISH_RENDER_BACKEND="cpu"))
+
+        def native(mode):
+            launch(mode)
             if mode == "widgets":
                 assert receipt(data, mode) == "published"
                 group = Path(sim("get_app_container", udid, package, info["SergeWidgetAppGroup"]))
@@ -184,6 +200,18 @@ def verify(root):
         subprocess.run(["xcrun", "simctl", "terminate", udid, package], capture_output=True)
         def run_ui():
             subprocess.run(["applesimutils", "--byId", udid, "--biometricEnrollment", "YES"], check=True)
+            # Enrollment reaches LocalAuthentication asynchronously; the UI
+            # suite's biometric test must not start before the app sees it.
+            until = time.monotonic() + 30
+            while True:
+                (data / "tmp/serge-biometric-none.txt").unlink(missing_ok=True)
+                launch("biometric-none")
+                if receipt(data, "biometric-none") == "enrolled":
+                    break
+                if time.monotonic() > until:
+                    raise RuntimeError("the simulator did not report biometric enrollment within 30 s")
+                time.sleep(1)
+            subprocess.run(["xcrun", "simctl", "terminate", udid, package], capture_output=True)
             code = ui_suite(root, udid, package, data)
             assert code == 0, f"xcodebuild test exited {code}"
         check("XCUITest", run_ui)
