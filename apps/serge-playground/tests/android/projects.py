@@ -46,9 +46,14 @@ def exercise(adb, server_binary, apk):
                                  for item in tree.iter("node") if item.get("package") != PKG})
             # A cold Google APIs image can cover the activity with its launcher's ANR dialog.
             if ("android", "Pixel Launcher isn't responding") in foreground:
-                wait = tree.find(".//node[@package='android'][@text='Wait']")
-                if wait is not None and (point := center(wait)):
-                    print("Waiting for Pixel Launcher to recover on the cold emulator", flush=True)
+                # "Wait" leaves the launcher hung, and the dialog came back up
+                # to 19 times. Closing it lets the system start a fresh one.
+                button = tree.find(".//node[@package='android'][@text='Close app']")
+                if button is None:
+                    button = tree.find(".//node[@package='android'][@text='Wait']")
+                if button is not None and (point := center(button)):
+                    print(f"Answering {button.get('text')!r} to the unresponsive Pixel Launcher on the cold emulator",
+                          flush=True)
                     device("shell", "input", "tap", *map(str, point))
                     dialogs[0] += 1
                     continue
@@ -150,6 +155,7 @@ def exercise(adb, server_binary, apk):
                 if isinstance(error, subprocess.CalledProcessError) and error.output:
                     print(error.output.decode(errors="replace"), file=sys.stderr)
                 for args in [("shell", "dumpsys", "activity", "exit-info", PKG),
+                             ("logcat", "-d", "-b", "events", "-s", "am_anr"),
                              ("logcat", "-d", "-s", "RustStdoutStderr", "AndroidRuntime", "InputDispatcher", "libc", "DEBUG")]:
                     log = subprocess.run([*adb, *args], capture_output=True, text=True, errors="replace")
                     print("\n".join(log.stdout.splitlines()[-80:]), file=sys.stderr)
