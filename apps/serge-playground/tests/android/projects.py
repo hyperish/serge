@@ -22,6 +22,9 @@ def exercise(adb, server_binary, apk):
                "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", ACTIVITY)
 
     dump = f"/data/local/tmp/serge-{os.getpid()}.xml"
+    # How often the launcher's ANR dialog was closed. It can appear at any
+    # point on a cold Google APIs image and take a touch or keystroke.
+    dialogs = [0]
 
     def center(item):
         left, top, right, bottom = map(int, re.findall(r"-?\d+", item.get("bounds")))
@@ -47,6 +50,7 @@ def exercise(adb, server_binary, apk):
                 if wait is not None and (point := center(wait)):
                     print("Waiting for Pixel Launcher to recover on the cold emulator", flush=True)
                     device("shell", "input", "tap", *map(str, point))
+                    dialogs[0] += 1
                     continue
             seen = []
             for item in tree.iter("node"):
@@ -94,63 +98,78 @@ def exercise(adb, server_binary, apk):
             raise RuntimeError(line or "playground server failed to start")
         return server, int(match[1])
 
-    # Use a dedicated emulator. Install this debug APK and reserve only the app's loopback port.
-    with tempfile.TemporaryDirectory(prefix="serge-android-projects-") as tmp:
-        db = Path(tmp) / "projects.db"
-        server, port = start(db)
-        reverse = False
+    def scenario(clear):
+        # Use a dedicated emulator. Install this debug APK and reserve only the app's loopback port.
+        with tempfile.TemporaryDirectory(prefix="serge-android-projects-") as tmp:
+            db = Path(tmp) / "projects.db"
+            server, port = start(db)
+            reverse = False
+            try:
+                device("reverse", "--no-rebind", "tcp:3000", f"tcp:{port}")
+                reverse = True
+                device("install", "--no-incremental", "-r", apk)
+                if clear:
+                    device("shell", "pm", "clear", PKG)
+                device("shell", "am", "force-stop", PKG)
+                device("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+                device("shell", "wm", "dismiss-keyguard")
+                device("shell", "am", "wait-for-broadcast-idle")
+                launch()
+                tap("Counter")
+                tap("Increment", "android.widget.Button")
+                node("Count: 1")
+                pid = device("shell", "pidof", PKG)
+                device("shell", "input", "keyevent", "KEYCODE_HOME")
+                launch()
+                node("Count: 1")
+                assert device("shell", "pidof", PKG) == pid
+                tap("Saved")
+                tap("Sign in", "android.widget.Button")
+                tap("Saved")
+                node("No projects yet.")
+                type_title("AndroidProject")
+                tap("Save", "android.widget.Button")
+                node("Saved #1 on the server.")
+                node("#1 AndroidProject")
+                tap("Home")
+                tap("Saved")
+                node("#1 AndroidProject")
+                # A fresh backend retains the DB and has a new in-memory session store.
+                server.terminate()
+                server.wait(timeout=10)
+                server, _ = start(db, port)
+                type_title("RefusedProject")
+                tap("Save", "android.widget.Button")
+                node("The server refused: sign in to continue (unauthenticated)")
+                with sqlite3.connect(db) as cx:
+                    assert cx.execute("SELECT owner,title FROM projects").fetchall() == [("demo", "AndroidProject")]
+                print("Android touch, accessibility, IME, suspend/resume, guarded save, reload, refusal and SQLite passed.")
+                anrs = device("logcat", "-d", "-b", "events", "-s", "am_anr").decode(errors="replace").count("am_anr")
+                print(f"System ANRs during the run: {anrs}, launcher dialogs closed: {dialogs[0]}")
+            except Exception as error:
+                if isinstance(error, subprocess.CalledProcessError) and error.output:
+                    print(error.output.decode(errors="replace"), file=sys.stderr)
+                for args in [("shell", "dumpsys", "activity", "exit-info", PKG),
+                             ("logcat", "-d", "-s", "RustStdoutStderr", "AndroidRuntime", "InputDispatcher", "libc", "DEBUG")]:
+                    log = subprocess.run([*adb, *args], capture_output=True, text=True, errors="replace")
+                    print("\n".join(log.stdout.splitlines()[-80:]), file=sys.stderr)
+                raise
+            finally:
+                server.terminate()
+                server.wait()
+                if reverse:
+                    device("reverse", "--remove", "tcp:3000")
+                device("shell", "rm", "-f", dump)
+
+    for attempt in (1, 2):
+        before = dialogs[0]
         try:
-            device("reverse", "--no-rebind", "tcp:3000", f"tcp:{port}")
-            reverse = True
-            device("install", "--no-incremental", "-r", apk)
-            device("shell", "am", "force-stop", PKG)
-            device("shell", "input", "keyevent", "KEYCODE_WAKEUP")
-            device("shell", "wm", "dismiss-keyguard")
-            device("shell", "am", "wait-for-broadcast-idle")
-            launch()
-            tap("Counter")
-            tap("Increment", "android.widget.Button")
-            node("Count: 1")
-            pid = device("shell", "pidof", PKG)
-            device("shell", "input", "keyevent", "KEYCODE_HOME")
-            launch()
-            node("Count: 1")
-            assert device("shell", "pidof", PKG) == pid
-            tap("Saved")
-            tap("Sign in", "android.widget.Button")
-            tap("Saved")
-            node("No projects yet.")
-            type_title("AndroidProject")
-            tap("Save", "android.widget.Button")
-            node("Saved #1 on the server.")
-            node("#1 AndroidProject")
-            tap("Home")
-            tap("Saved")
-            node("#1 AndroidProject")
-            # A fresh backend retains the DB and has a new in-memory session store.
-            server.terminate()
-            server.wait(timeout=10)
-            server, _ = start(db, port)
-            type_title("RefusedProject")
-            tap("Save", "android.widget.Button")
-            node("The server refused: sign in to continue (unauthenticated)")
-            with sqlite3.connect(db) as cx:
-                assert cx.execute("SELECT owner,title FROM projects").fetchall() == [("demo", "AndroidProject")]
-            print("Android touch, accessibility, IME, suspend/resume, guarded save, reload, refusal and SQLite passed.")
-        except Exception as error:
-            if isinstance(error, subprocess.CalledProcessError) and error.output:
-                print(error.output.decode(errors="replace"), file=sys.stderr)
-            for args in [("shell", "dumpsys", "activity", "exit-info", PKG),
-                         ("logcat", "-d", "-s", "RustStdoutStderr", "AndroidRuntime", "InputDispatcher", "libc", "DEBUG")]:
-                log = subprocess.run([*adb, *args], capture_output=True, text=True, errors="replace")
-                print("\n".join(log.stdout.splitlines()[-80:]), file=sys.stderr)
-            raise
-        finally:
-            server.terminate()
-            server.wait()
-            if reverse:
-                device("reverse", "--remove", "tcp:3000")
-            device("shell", "rm", "-f", dump)
+            return scenario(clear=attempt > 1)
+        except AssertionError:
+            if attempt == 2 or dialogs[0] == before:
+                raise
+            print("The launcher's ANR dialog was up during the failed run and can take a touch or keystroke; "
+                  "running the scenario once more with cleared app data", flush=True)
 
 
 if __name__ == "__main__":
