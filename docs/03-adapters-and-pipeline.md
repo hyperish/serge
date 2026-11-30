@@ -90,7 +90,7 @@ Metal 인수는 두 생산자 패스를 같은 인코더에 기록하고 클립,
 
 `hyve-serge build`가 프로덕션 번들 루트에 UTF-8 JSON `serge-bundle.json`을 씁니다. 정적 호스트는 이 파일과 산출물만 읽습니다. SSR을 사용하는 호스트는 `serge-web-ssr`의 트레이트도 링크합니다. 개발 서버는 `build_web`으로 소스 번들을 만듭니다. 프로덕션 빌드는 해시 에셋과 빌드별 페이지를 검증한 뒤 매니페스트를 원자적으로 교체합니다. [현재 Bundle](../crates/serge-web-dev/src/bundle.rs)
 
-**에셋 참조 치환 (제안, 2026-11-30)**: 프로덕션 빌드는 텍스트 에셋(JS·CSS·매니페스트)과 앱 셸 안의 에셋 참조를 해시 URL로 바꿉니다. `/`나 `./`로 시작하는 경로는 따옴표와 `url()` 안이면 어디서나 바꿉니다. CSS와 매니페스트에서는 꾸밈없는 상대 경로도 같습니다. 스크립트와 HTML에서 꾸밈없는 상대 경로는 URL이 들어가는 자리에서만 바꿉니다. 곧 `src`·`href`·`poster`·`action`·`formaction`·`data-*src` 속성이나 프로퍼티의 `=` 뒤, 그리고 `new URL`·`fetch`·`Worker`·`SharedWorker`·`import()`·`importScripts`·`Audio`·`EventSource`·`serviceWorker.register`·`url()`의 첫 인수입니다. 같은 철자의 다운로드 이름이나 키 같은 문자열은 그대로 둡니다. 다른 자리에서 에셋을 참조하려면 `./`를 붙입니다.
+**에셋 참조 치환 (확정, 2026-11-30)**: 프로덕션 빌드는 텍스트 에셋(JS·CSS·매니페스트)과 앱 셸 안의 에셋 참조를 해시 URL로 바꿉니다. `/`나 `./`로 시작하는 경로는 따옴표와 `url()` 안이면 어디서나 바꿉니다. CSS와 매니페스트에서는 꾸밈없는 상대 경로도 같습니다. 스크립트와 HTML에서 꾸밈없는 상대 경로는 URL이 들어가는 자리에서만 바꿉니다. 곧 `src`·`href`·`poster`·`action`·`formaction`·`data-*src` 속성이나 프로퍼티의 `=` 뒤, 그리고 `new URL`·`fetch`·`Worker`·`SharedWorker`·`import()`·`importScripts`·`Audio`·`EventSource`·`serviceWorker.register`·`url()`의 첫 인수입니다. 같은 철자의 다운로드 이름이나 키 같은 문자열은 그대로 둡니다. 다른 자리에서 에셋을 참조하려면 `./`를 붙입니다.
 
 **`SergeBundleManifest` v1**의 필수 필드는 아래와 같습니다. JSON은 camelCase이며 같은 버전에서 알 수 없는 부가 필드는 건너뜁니다. 미지원 버전·모드나 필수 필드 누락은 마운트 오류입니다. 파일명은 URL의 마지막 세그먼트에서 ASCII 영숫자와 `._~-`만 사용하며 `.`·`..`는 거부합니다. JSON 형태 검증 후 아래 마운트 검증을 수행합니다. [기계 판독용 JSON Schema](contracts/serge-bundle-v1.schema.json)
 
