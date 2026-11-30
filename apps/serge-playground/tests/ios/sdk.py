@@ -50,6 +50,15 @@ objc2-ui-kit = {{ version = "=0.3.2", default-features = false, features = ["std
     return app
 
 
+def clipboard(udid):
+    """The simulator's pasteboard text, or None while simctl cannot read it
+    (it exits 60 now and then on a loaded runner); polls try again."""
+    try:
+        return sim("pbpaste", udid)
+    except subprocess.CalledProcessError:
+        return None
+
+
 def receipt(data, key, timeout=25):
     path = data / "tmp" / f"serge-{key}.txt"
     until = time.monotonic() + timeout
@@ -77,8 +86,8 @@ def run_shortcut(root, udid):
                 raise TimeoutError("Shortcuts UI test exceeded 12 minutes")
             runner = runner or signals(udid, "shortcut-running")
             if runner and not copied:
-                value = sim("pbpaste", udid)
-                if value.startswith("{") and json.loads(value) == expected:
+                value = clipboard(udid)
+                if value and value.startswith("{") and json.loads(value) == expected:
                     (runner / "shortcut-copied").touch()
                     copied = True
             time.sleep(.5)
@@ -129,7 +138,7 @@ def ui_suite(root, udid, package, data):
                 sent = True
             runner = runner or signals(udid, "platform-ui-ready")
             if (runner and (runner / "share-tapped").is_file() and not (runner / "share-copied").exists()
-                    and sim("pbpaste", udid) == "Serge shared project"):
+                    and clipboard(udid) == "Serge shared project"):
                 (runner / "share-copied").touch()
             if (runner and (runner / "face-permission-checked").is_file() and (data / "tmp/serge-biometric-ready.txt").exists()
                     and not (data / "tmp/serge-biometric.txt").exists() and time.monotonic() - last_face > 1):
