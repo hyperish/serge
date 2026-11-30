@@ -28,8 +28,11 @@ def exercise(adb, server_binary, apk):
         if right > left and bottom > top:
             return (left + right) // 2, (top + bottom) // 2
 
-    def node(label=None, widget=None):
-        until = time.monotonic() + 45
+    class Interrupted(Exception):
+        """The launcher's ANR dialog was up and may have taken the last touch."""
+
+    def node(label=None, widget=None, timeout=45, interruptible=False):
+        until = time.monotonic() + timeout
         seen, foreground = [], []
         while time.monotonic() < until:
             # On a cold activity UIAutomator can report a missing root or an
@@ -47,6 +50,8 @@ def exercise(adb, server_binary, apk):
                 if wait is not None and (point := center(wait)):
                     print("Waiting for Pixel Launcher to recover on the cold emulator", flush=True)
                     device("shell", "input", "tap", *map(str, point))
+                    if interruptible:
+                        raise Interrupted
                     continue
             seen = []
             for item in tree.iter("node"):
@@ -62,9 +67,23 @@ def exercise(adb, server_binary, apk):
                     return point
         raise AssertionError(f"missing {label!r} {widget!r} in {seen}, system UI {foreground}, {report}")
 
-    def tap(label=None, widget=None):
-        x, y = node(label, widget)
-        device("shell", "input", "tap", str(x), str(y))
+    def tap(label=None, widget=None, expect=None):
+        """Touch a node. With `expect`, wait for that node; a touch the
+        launcher's ANR dialog took (seen on cold images) is repeated, but only
+        when its result is still missing after the dialog is closed."""
+        for _ in range(3):
+            x, y = node(label, widget)
+            device("shell", "input", "tap", str(x), str(y))
+            if expect is None:
+                return
+            try:
+                return node(*expect, interruptible=True)
+            except Interrupted:
+                try:
+                    return node(*expect, timeout=15)
+                except AssertionError:
+                    print(f"Repeating the touch on {label!r} that the dialog took", flush=True)
+        raise AssertionError(f"the launcher's dialog kept taking the touch on {label!r}")
 
     def type_title(title):
         tap(widget="android.widget.EditText")
@@ -103,20 +122,14 @@ def exercise(adb, server_binary, apk):
             device("reverse", "--no-rebind", "tcp:3000", f"tcp:{port}")
             reverse = True
             device("install", "--no-incremental", "-r", apk)
-            # A cold Google APIs image can report its launcher as not
-            # responding while the playground is in front, and that dialog
-            # takes the next touch (a lost Increment tap). Suppress system
-            # error dialogs on this dedicated emulator; node() still handles
-            # the dialog on images that ignore the setting.
-            device("shell", "settings", "put", "global", "hide_error_dialogs", "1")
             device("shell", "am", "force-stop", PKG)
             device("shell", "input", "keyevent", "KEYCODE_WAKEUP")
             device("shell", "wm", "dismiss-keyguard")
             device("shell", "am", "wait-for-broadcast-idle")
             launch()
-            tap("Counter")
-            tap("Increment", "android.widget.Button")
-            node("Count: 1")
+            # A cold image reports its launcher as not responding early on.
+            tap("Counter", expect=("Increment", "android.widget.Button"))
+            tap("Increment", "android.widget.Button", expect=("Count: 1",))
             pid = device("shell", "pidof", PKG)
             device("shell", "input", "keyevent", "KEYCODE_HOME")
             launch()
