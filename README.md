@@ -47,7 +47,7 @@ cargo run -p serge-playground --features server
 
 ```sh
 # 처음 한 번: hyve와 두 프레임워크의 도구 설치 (hyve·orbic이 배포되기 전이라 경로로 설치)
-cargo install --locked --path ../hyve/apps/hyve-cli
+cargo install --locked --path ../hyve/crates/hyve
 cargo install --locked --path ../orbic/apps/orbic-cli
 cargo install --locked --path apps/serge-cli
 
