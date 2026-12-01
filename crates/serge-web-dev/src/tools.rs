@@ -153,12 +153,18 @@ impl Tools {
             "hyve-serge: installing {package} {version} into {} (only hyve and its tools use it)",
             root.display()
         );
+        // Cargo warns that the folder it installs into is not on `PATH`.
+        // Here that is intended, so the install gets a `PATH` that has it.
+        let rest = std::env::var_os("PATH").unwrap_or_default();
+        let folders = std::iter::once(root.join("bin")).chain(std::env::split_paths(&rest));
+        let path = std::env::join_paths(folders).unwrap_or(rest.clone());
         let status = Command::new(&self.cargo)
             .args(["install", package, "--version"])
             .arg(format!("={version}"))
             .args(["--locked", "--root"])
             .arg(root)
             .current_dir(dir)
+            .env("PATH", path)
             .stdin(Stdio::null())
             .status()
             .map_err(|e| failed(format!("could not run cargo: {e}")))?;
