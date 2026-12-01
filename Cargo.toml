@@ -37,7 +37,8 @@ serge-web-dom = { path = "crates/serge-web-dom", version = "=0.1.1" }
 
 # hyve and orbic, unpublished: sibling paths plus the exact prerelease version
 # (`hyperish/docs` `05-development-rules.md` §5).
-hyve = { path = "../hyve/crates/hyve", version = "=0.1.1" }
+# Without the `hyve` command, which the package builds by default from 0.1.2 on.
+hyve = { path = "../hyve/crates/hyve", version = "=0.1.1", default-features = false }
 orbic = { path = "../orbic/crates/orbic", version = "=0.1.1", default-features = false }
 orbic-auth = { path = "../orbic/crates/orbic-auth", version = "=0.1.1" }
 
