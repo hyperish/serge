@@ -9,7 +9,7 @@ on:
 
 env:
   # Use the sibling revisions exercised together in platform acceptance.
-  HYVE_REF: 51f39ea406bb3569e6d1f4e8a4174fc3b6e2b9fb
+  HYVE_REF: def47915020bfa0fe4f55e3f417781aefc1c2d7b
   ORBIC_REF: 38402a71de0a03406a78c5ea7ab8c1a0c3b023d8
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: "0"
@@ -213,7 +213,7 @@ jobs:
           cargo install cargo-apk --version 0.10.0 --locked
       - name: Build the server and the debug APK
         run: |
-          cargo build --manifest-path ../hyve/Cargo.toml --locked -p hyve-cli
+          cargo build --manifest-path ../hyve/Cargo.toml --locked -p hyve
           echo "HYVE=$GITHUB_WORKSPACE/hyve/target/debug/hyve" >> "$GITHUB_ENV"
           cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
           cargo build -p serge-adapter-webview --locked --target wasm32-unknown-unknown --example webview_codec
@@ -360,7 +360,7 @@ jobs:
             arm64) rustup target add aarch64-apple-ios-sim ;;
             x86_64) rustup target add x86_64-apple-ios ;;
           esac
-          cargo build --locked --manifest-path ../hyve/Cargo.toml -p hyve-cli
+          cargo build --locked --manifest-path ../hyve/Cargo.toml -p hyve
           cargo build --locked -p serge-cli
           export PATH="$PWD/target/debug:$PATH"
           python3 apps/serge-playground/tests/ios/webview.py "$RUNNER_TEMP/webview"
@@ -399,7 +399,7 @@ jobs:
             arm64) rustup target add aarch64-apple-ios-sim ;;
             x86_64) rustup target add x86_64-apple-ios ;;
           esac
-          cargo build --locked --manifest-path ../hyve/Cargo.toml -p hyve-cli
+          cargo build --locked --manifest-path ../hyve/Cargo.toml -p hyve
           cargo build --locked -p serge-cli
       - name: Exercise UIKit sheets, WidgetKit storage and ActivityKit in a private simulator
         run: |
