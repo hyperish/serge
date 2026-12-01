@@ -191,3 +191,61 @@ fn dev_is_offered_only_with_an_app() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A one-package workspace whose `[package.metadata.serge]` is `metadata`.
+fn app_with(tag: &str, metadata: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("serge-cli-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"{tag}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[package.metadata.serge]\n{metadata}\n\n[workspace]\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+    dir
+}
+
+fn stages_in(dir: &std::path::Path) -> Vec<String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_hyve-serge"))
+        .arg("stages")
+        .current_dir(dir)
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `docs/01-dx-and-dsl.md`, "옵션 없는 `dev`가 띄우는 것": an app is a
+/// package with the page or the desktop window, and `dev` is offered for
+/// either. A phone-only app has nothing to run here.
+#[test]
+fn a_desktop_only_app_is_an_app_and_a_phone_only_one_is_not() {
+    let desktop = app_with("desk-only", "web = false\ndesktop = true");
+    assert_eq!(stages_in(&desktop), ["build", "widgets", "dev"]);
+    let phone = app_with("phone-only", "web = false\ndesktop = false");
+    assert_eq!(stages_in(&phone), ["build", "widgets"]);
+
+    // Named with `-p`, it says there is nothing to run and how to build it.
+    let out = Command::new(env!("CARGO_BIN_EXE_hyve-serge"))
+        .args(["dev", "-p", "phone-only"])
+        .current_dir(&phone)
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("has nothing to run here") && said.contains("hyve build --format"),
+        "{said}"
+    );
+    let _ = std::fs::remove_dir_all(desktop);
+    let _ = std::fs::remove_dir_all(phone);
+}

@@ -115,7 +115,7 @@ fn main() -> ExitCode {
             println!("widgets");
             // `hyve dev` ends when any stage ends, so `dev` is
             // offered only when there is an app to run.
-            if workspace().is_ok_and(|ws| ws.packages.iter().any(|p| p.web)) {
+            if workspace().is_ok_and(|ws| ws.has_app()) {
                 println!("dev");
             }
             Ok(())
@@ -236,9 +236,38 @@ fn dev(args: &[String]) -> Result<(), Fail> {
             dev_native(&o, &window)
         }
         (true, false) => dev_web(&o, None),
-        // Neither: every target of the app — the window next to the page.
-        (false, false) => dev_web(&o, Some(())),
+        // Neither: what the app says it has (`docs/01-dx-and-dsl.md`,
+        // "옵션 없는 `dev`가 띄우는 것").
+        (false, false) => {
+            let ws = workspace()?;
+            let app = ws.app(o.package.as_deref())?;
+            match bare_targets(app.web, app.desktop) {
+                (true, window) => dev_web(&o, window.then_some(())),
+                (false, true) => {
+                    let window = Window::default();
+                    window.lifeline();
+                    dev_native(&o, &window)
+                }
+                (false, false) => Err(Fail::Error(Error {
+                    message: format!(
+                        "`{}` has nothing to run here: neither `web` nor `desktop` is true in `[package.metadata.serge]`",
+                        app.name
+                    ),
+                    hint: Some(
+                        "set one of them to true, or build the phone app with `hyve build --format ios-sim` or `--format apk`"
+                            .into(),
+                    ),
+                })),
+            }
+        }
     }
+}
+
+/// What bare `dev` starts for an app, as (page, window). An app from before
+/// the `desktop` key does not say, and gets the window next to its page as
+/// it did then.
+fn bare_targets(web: bool, desktop: Option<bool>) -> (bool, bool) {
+    (web, desktop.unwrap_or(web))
 }
 
 /// The native window this tool started, if any. Under `hyve dev`
@@ -389,7 +418,7 @@ fn native_app(o: &Opts) -> Result<Command, Fail> {
 
 /// `cargo build` of the app's native binary, and where the binary lands.
 fn native_build(ws: &Workspace, o: &Opts) -> Result<(PathBuf, Command), Fail> {
-    let app = ws.web_app(o.package.as_deref())?;
+    let app = ws.app(o.package.as_deref())?;
     let bin = if app.bins.contains(&app.name) {
         app.name.clone()
     } else if let [one] = app.bins.as_slice() {
@@ -550,5 +579,21 @@ fn dev_web(o: &Opts, native: Option<()>) -> Result<(), Fail> {
             }
             Err(e) => return Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bare_targets;
+
+    #[test]
+    fn bare_dev_starts_what_the_app_says() {
+        // (page, window)
+        assert_eq!(bare_targets(true, Some(false)), (true, false));
+        assert_eq!(bare_targets(true, Some(true)), (true, true));
+        assert_eq!(bare_targets(false, Some(true)), (false, true));
+        assert_eq!(bare_targets(false, Some(false)), (false, false));
+        // An app from before the key: the window next to the page.
+        assert_eq!(bare_targets(true, None), (true, true));
     }
 }
