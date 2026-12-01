@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::tools::{TARGET, Tools};
 use crate::{Error, Package, Workspace};
 
 /// How to build.
@@ -80,16 +81,11 @@ pub(crate) fn build_wasm(
     })?;
 
     // 1. The wasm module.
+    let tools = Tools::from_env();
+    tools.ensure_target(&ws.root)?;
     let mut cargo = Command::new("cargo");
     cargo
-        .args([
-            "build",
-            "--lib",
-            "--target",
-            "wasm32-unknown-unknown",
-            "-p",
-            &package.name,
-        ])
+        .args(["build", "--lib", "--target", TARGET, "-p", &package.name])
         .current_dir(&ws.root);
     if let Some(id) = build_id {
         cargo.env("SERGE_BUILD_ID", id);
@@ -107,44 +103,25 @@ pub(crate) fn build_wasm(
         .map_err(|e| Error::new(format!("could not run cargo: {e}")))?;
     if !status.success() {
         return Err(
-            Error::new(format!("building `{}` for the web failed", package.name))
-                .hint("is the target installed? `rustup target add wasm32-unknown-unknown`"),
+            Error::new(format!("building `{}` for the web failed", package.name)).hint(format!(
+                "is the target installed? `rustup target add {TARGET}`"
+            )),
         );
     }
     let wasm = ws
         .target_dir
-        .join("wasm32-unknown-unknown")
+        .join(TARGET)
         .join(if opts.release { "release" } else { "debug" })
         .join(format!("{lib}.wasm"));
 
     // 2. JS bindings, with the exact wasm-bindgen of the lockfile.
-    let want = ws.locked_wasm_bindgen();
-    let install = format!(
-        "cargo install wasm-bindgen-cli{}",
-        want.as_deref()
-            .map(|v| format!(" --version ={v}"))
-            .unwrap_or_default()
-    );
-    let have = Command::new("wasm-bindgen")
-        .arg("--version")
-        .output()
-        .map_err(|_| Error::new("`wasm-bindgen` is not installed").hint(install.clone()))?;
-    let have = String::from_utf8_lossy(&have.stdout);
-    if let Some(w) = &want
-        && !have.split_whitespace().any(|t| t == w)
-    {
-        return Err(Error::new(format!(
-            "this workspace uses wasm-bindgen {w}, but `wasm-bindgen --version` says {}",
-            have.trim()
-        ))
-        .hint(install));
-    }
+    let wasm_bindgen = tools.wasm_bindgen(ws.locked_wasm_bindgen().as_deref())?;
     let dir = opts
         .out_dir
         .clone()
         .unwrap_or_else(|| ws.target_dir.join("serge").join(&package.name));
     std::fs::create_dir_all(&dir).map_err(|e| Error::new(format!("{}: {e}", dir.display())))?;
-    let status = Command::new("wasm-bindgen")
+    let status = Command::new(&wasm_bindgen)
         .args([
             "--target",
             "web",

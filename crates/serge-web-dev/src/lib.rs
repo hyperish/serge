@@ -12,6 +12,7 @@
 mod bundle;
 mod production;
 mod server;
+mod tools;
 mod workspace;
 
 pub use bundle::{BuildOptions, Bundle, build_web};
