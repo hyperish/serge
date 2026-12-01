@@ -161,6 +161,11 @@ pub fn ExportIsland(state: ExportStatus) -> LiveActivity {
 ## 2. `hyve` CLI와 통합된 멀티타깃 개발 흐름
 
 - **내장 웹 데브 서버 (`serge-web-dev` / `hyve dev --web`)**: CRA(Create React App)나 Vite처럼 `orbic` 백엔드 없이도 즉시 로컬 개발 서버를 띄워 WASM/JS 번들링, 정적 에셋 서빙, SPA 라우팅 폴백, 상태 보존 HMR을 수행합니다.
+  - **없는 도구의 설치 (제안, 2026-12-02)**: 웹 빌드에는 Rust 타깃 `wasm32-unknown-unknown`과, `Cargo.lock`의 `wasm-bindgen`과 버전이 같은 `wasm-bindgen` CLI가 필요합니다. `hyve dev`가 없는 도구를 직접 설치한다는 것은 `hyve`의 확정 사항이고(`hyve/docs/04-open-questions.md` #3), 이 둘은 `hyve-serge`가 맡습니다. `hyve`가 단계에 넘기는 환경 변수 둘을 따릅니다. `HYVE_TOOLS`는 `hyve`가 자기 도구를 두는 폴더이고, `HYVE_TOOLS_INSTALL=1`은 없는 도구를 설치해도 된다는 뜻입니다(`hyve/docs/01-dx-and-dsl.md` §2 "없는 도구의 설치").
+    - **`wasm-bindgen`**: PATH에 있고 버전이 맞으면 그것을 씁니다. 아니면 `<HYVE_TOOLS>/wasm-bindgen-cli-<버전>/bin/`에 있는 것을 씁니다. 둘 다 아니고 설치해도 되면 `cargo install wasm-bindgen-cli --version =<버전> --locked --root <그 폴더>`를 실행합니다. PATH에 있는 다른 버전은 그대로 둡니다.
+    - **타깃**: 설치해도 될 때만 빌드 전에 확인합니다. `rustc --print target-libdir --target wasm32-unknown-unknown`이 알려 준 폴더가 없으면 워크스페이스 루트에서 `rustup target add wasm32-unknown-unknown`을 실행합니다. 그 워크스페이스가 쓰는 툴체인에 더해집니다. `rustup`이 없으면 설치하지 않고, 빌드가 실패하면 지금처럼 설치 명령을 알립니다.
+    - **변수가 없을 때**: `hyve-serge`를 직접 실행하거나 `hyve build`, `hyve dev --no-install`로 부르면 설치하지 않고 설치 명령을 알립니다. `HYVE_TOOLS`만 있으면 그 폴더에 이미 있는 것은 씁니다.
+    - **알림과 확인**: 설치하기 전에 무엇을 하는지 한 줄로 알리고 `cargo`와 `rustup`의 출력을 그대로 보여 줍니다. 설치하는 프로그램의 표준 입력은 비어 있습니다. 설치한 뒤 한 번 다시 확인하고, 그래도 맞지 않으면 설치한 폴더를 알리고 오류로 끝냅니다.
   - **Phase 1 프로토타입 (2026-11-25)**: 소스가 바뀌면 다시 빌드하고 페이지를 새로 고칩니다(상태 보존 HMR은 **미완**). 웹 앱은 매니페스트의 `[package.metadata.serge] web = true`로 표시하고, 번들은 `target/serge/<패키지>/`에 생깁니다. 앱의 `web/` 폴더(있으면 `index.html` 포함)를 번들에 복사합니다.
 - **네이티브 앱 로컬 실행**. `hyve dev --native`는 데스크톱 앱을 빌드해 창을 엽니다. `hyve-state`를 보존하는 네이티브 핫리로드와 모바일 타깃 선택(`--ios`, `--android`)은 후속 단계의 목표입니다.
 - **통합 정적 검증 (`hyve lint`)**: 웹 접근성(a11y)·Hydration 불일치 검사와 네이티브 UI 스레드 블로킹·WebView 무단 유입·레이아웃 순환 참조 검사를 함께 수행합니다.
