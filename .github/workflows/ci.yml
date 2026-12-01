@@ -10,7 +10,7 @@ on:
 env:
   # Use the sibling revisions exercised together in platform acceptance.
   HYVE_REF: def47915020bfa0fe4f55e3f417781aefc1c2d7b
-  ORBIC_REF: 38402a71de0a03406a78c5ea7ab8c1a0c3b023d8
+  ORBIC_REF: 1760b7b3b250ea57334b61f6517e08a548cb04f4
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
