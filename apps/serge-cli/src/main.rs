@@ -231,6 +231,22 @@ fn dev(args: &[String]) -> Result<(), Fail> {
             "choose `--web` or `--native` (neither runs both)".into(),
         )),
         (false, true) => {
+            // An app that says it has no window is not given one made of
+            // whatever binary it has (a full-stack app's is its server).
+            let ws = workspace()?;
+            let app = ws.app(o.package.as_deref())?;
+            if app.desktop == Some(false) {
+                return Err(Fail::Error(Error {
+                    message: format!(
+                        "`{}` has no desktop window: `desktop = false` in `[package.metadata.serge]`",
+                        app.name
+                    ),
+                    hint: Some(
+                        "`hyve dev` starts what the app has; to add the window, set `desktop = true` and add a `src/main.rs` that runs the app"
+                            .into(),
+                    ),
+                }));
+            }
             let window = Window::default();
             window.lifeline();
             dev_native(&o, &window)
