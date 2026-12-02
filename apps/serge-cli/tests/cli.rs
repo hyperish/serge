@@ -249,3 +249,27 @@ fn a_desktop_only_app_is_an_app_and_a_phone_only_one_is_not() {
     let _ = std::fs::remove_dir_all(desktop);
     let _ = std::fs::remove_dir_all(phone);
 }
+
+/// `--native` on an app that says it has no window does not take whatever
+/// binary the package has for one: it says the app has no window.
+#[test]
+fn native_is_refused_by_an_app_without_a_window() {
+    let dir = app_with("no-window", "web = true\ndesktop = false");
+    // The only binary is not the app: a full-stack app's is its server.
+    std::fs::create_dir_all(dir.join("src/bin")).unwrap();
+    std::fs::write(dir.join("src/bin/server.rs"), "fn main() {}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_hyve-serge"))
+        .args(["dev", "--native"])
+        .current_dir(&dir)
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("has no desktop window") && said.contains("desktop = true"),
+        "{said}"
+    );
+    assert!(!dir.join("target").exists(), "nothing was built");
+    let _ = std::fs::remove_dir_all(dir);
+}

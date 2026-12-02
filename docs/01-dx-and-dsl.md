@@ -171,7 +171,7 @@ pub fn ExportIsland(state: ExportStatus) -> LiveActivity {
 - **옵션 없는 `dev`가 띄우는 것 (제안, 2026-12-02)**: `hyve init`이 무엇을 만들지 묻고 고른 것만 쓰게 되었고, 만든 뒤 옵션 없는 `hyve dev`가 고른 것을 띄워야 합니다(`hyve/docs/01-dx-and-dsl.md` §2 "`init`이 묻는다", 사용자가 2026-12-02에 확정). 그 약속 가운데 UI 쪽을 `serge`의 `dev` 단계가 지킵니다. 아래 방식은 제안입니다.
   - 앱의 `[package.metadata.serge]`가 정합니다. `web = true`면 페이지를, `desktop = true`면 데스크톱 창을 띄우고, 둘 다면 둘 다 띄웁니다. `desktop`은 새 키입니다.
   - `desktop`이 없는 앱(0.1.2까지의 템플릿)은 전과 같이 페이지 옆에 창도 띄웁니다. `desktop = false`인 앱은 창을 빌드하지도 않습니다.
-  - `--web`과 `--native`는 전과 같이 그것 하나만 띄웁니다. 앱이 그 대상을 갖지 않았다고 적었어도 요청한 것이므로 시도합니다.
+  - `--web`과 `--native`는 전과 같이 그것 하나만 띄웁니다. 앱이 그 대상을 갖지 않았다고 적었으면(`web = false`, `desktop = false`) 시도하지 않고, 그 앱에 그것이 없다는 것과 더하는 방법을 알리고 실패합니다(2026-12-02 고침: `desktop = false`인 풀스택 앱에서 `--native`가 서버 실행 파일을 창으로 잘못 골라 "`server` 피처가 필요하다"는 Cargo 오류로 끝났습니다).
   - 앱은 `web = true`이거나 `desktop = true`인 패키지입니다(전에는 `web = true`만). 그런 패키지가 있을 때만 `dev` 단계를 제공하므로, 휴대폰 전용 앱에서 `hyve dev`는 서버만 띄웁니다. 둘 다 아닌 패키지를 `-p`로 지목하면 띄울 것이 없다고 알리고 실패합니다.
 - **통합 정적 검증 (`hyve lint`)**: 웹 접근성(a11y)·Hydration 불일치 검사와 네이티브 UI 스레드 블로킹·WebView 무단 유입·레이아웃 순환 참조 검사를 함께 수행합니다.
 - **헤드리스 통합 테스트 (`hyve test`)**: 웹 타깃은 헤드리스 DOM/SSR 스냅샷으로, 네이티브 타깃은 **CPU 폴백 렌더러(`serge-native-cpu`)**를 이용한 프레임 버퍼 스냅샷 및 입력 시뮬레이션으로 GPU 없는 CI에서도 고속 검증합니다.
