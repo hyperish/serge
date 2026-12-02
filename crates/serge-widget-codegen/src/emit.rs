@@ -82,8 +82,10 @@ impl Widget {
                 if swift {
                     line(&format!("Image(systemName: {name})"));
                 } else {
+                    // Parsing admitted only drawable names; the backticks let
+                    // ones that are Kotlin keywords (`in`, `object`) through.
                     line(&format!(
-                        "Image(ImageProvider(R.drawable.{icon}), contentDescription = {name})"
+                        "Image(ImageProvider(R.drawable.`{icon}`), contentDescription = {name})"
                     ));
                 }
             }
@@ -202,20 +204,6 @@ pub(super) fn source(w: &Widget, android_package: &str) -> Result<String> {
         }
         Platform::Glance => {
             check_package(w, android_package)?;
-            // Android resource and class names must be valid at compile time.
-            fn icons(n: &Node) -> bool {
-                match n {
-                    Node::Icon(s) => android_ident(s),
-                    Node::Stack { children, .. } => children.iter().all(icons),
-                    _ => true,
-                }
-            }
-            if !icons(&w.sections["body"]) {
-                return Err(syn::Error::new(
-                    w.name.span(),
-                    "an Android Icon names a lowercase drawable resource",
-                ));
-            }
             let package = android_package
                 .split('.')
                 .map(|s| format!("\u{60}{s}\u{60}"))

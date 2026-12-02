@@ -156,6 +156,12 @@ pub fn ExportIsland(state: ExportStatus) -> LiveActivity {
 
 위 예제의 `#[ios::live_activity]`와 `#[android::widget]`는 정적 뷰를 플랫폼 코드로 컴파일합니다. `[package.metadata.serge]`에 `widgets = ["src/platform_widgets.rs"]`와 Android 라이브러리의 `android_package`를 선언하면 `hyve build`가 생성합니다. 결과는 `target/serge-widgets/<패키지>/current`에 기록된 세대 디렉터리에 있습니다. 빌드는 새 세대를 공개한 뒤 현재 세대와 직전 세대(호스트 빌드가 아직 읽고 있을 수 있음)를 남기고, 10분 넘게 바뀌지 않은 옛 세대를 지웁니다(확정, 2026-11-30). iOS 디렉터리는 ActivityAttributes·SwiftUI 화면·WidgetBundle 진입점을 담습니다. Android 디렉터리는 Glance 위젯·수신기·매니페스트·리소스를 담은 Gradle 라이브러리입니다. 호스트는 선언 함수를 호출해 얻은 `PlatformWidget.state_json`을 전달합니다. JSON에는 뷰에서 참조하는 필드만 실립니다. [실행 예제](../apps/serge-playground/src/platform_widgets.rs) · [코드 생성 테스트](../apps/serge-cli/tests/widgets.rs)
 
+**`Icon`의 이름 (제안, 2026-12-02)**: `Icon { "<이름>" }`의 문자열은 선언한 플랫폼의 아이콘 이름입니다. serge는 한 플랫폼의 이름을 다른 플랫폼의 이름으로 바꾸지 않습니다.
+- **iOS** (`#[ios::live_activity]`, `#[ios::widget]`): SF Symbol 이름(`"cube"`, `"cube.fill"`)이며 `Image(systemName:)`에 그대로 넘어갑니다. 빌드는 이 이름을 검사하지 않습니다.
+- **Android** (`#[android::widget]`): 앱의 drawable 리소스 이름(`res/drawable/<이름>.png`·`.xml`의 `<이름>`)이며 `R.drawable.<이름>`으로 참조합니다. 영문 소문자로 시작하고 소문자 a–z, 숫자 0–9, `_`만 쓰며 Java 예약어(`new`, `class` 등)가 아니어야 합니다. Android의 파일 리소스 이름 규칙(소문자·숫자·`_`, Java 예약어 제외)에서 첫 글자를 영문 소문자로 좁힌 것입니다. 이를 벗어난 이름은 그런 drawable이 있을 수 없으므로, 매크로가 그 문자열을 가리키는 컴파일 오류를 냅니다. `in`, `object`처럼 Kotlin에서만 예약어인 이름은 생성 코드가 백틱으로 감싸 참조합니다(2026-12-02 고침: 전에는 매크로가 `"cube.fill"` 같은 이름을 받아들이고 `hyve build`에서야 위젯 이름을 가리키는 오류가 났으며, `"new"`·`"in"`은 컴파일되지 않는 Kotlin을 만들었습니다).
+
+[Android 리소스 이름 검사](https://android.googlesource.com/platform/tools/base/+/refs/heads/studio-main/sdk-common/src/main/java/com/android/ide/common/resources/FileResourceNameValidator.java) · [Kotlin 예약어의 백틱 참조](https://kotlinlang.org/docs/java-interop.html#escaping-for-java-identifiers-that-are-keywords-in-kotlin) · [`Image(systemName:)`](https://developer.apple.com/documentation/swiftui/image/init(systemname:))
+
 > 위 `ui!` 5대 최소 문법과 `feature()`/`#[component]` 분리는 확정 규격이며, 잔여 타깃 확장 세부 사항은 [`04-open-questions.md`](04-open-questions.md)에서 추적합니다.
 
 ## 2. `hyve` CLI와 통합된 멀티타깃 개발 흐름
