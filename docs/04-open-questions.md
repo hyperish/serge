@@ -10,6 +10,7 @@
 
 ## 결정됨
 
+- **`Link`의 `href` 허용 목록(제안)** (2026-12-02): 외부 리뷰가 지적한 `javascript:` 링크를 고친 것이며, 사용자가 정한 것이 아닙니다. 웹의 `Link`는 스킴이 없는 값과 `http`·`https`·`mailto`·`tel`만 `href`로 내고, `javascript:`·`data:` 같은 그 밖의 스킴은 `href` 없이 그립니다. 스킴은 WHATWG URL 파서대로 읽고, SSR과 DOM이 같은 판정을 씁니다. [링크 대상](03-adapters-and-pipeline.md#link-href)
 - **위젯 세대 정리와 에셋 참조 치환** (2026-11-30, 0.1.1의 제안대로 결정). 위젯 빌드는 현재·직전 세대를 남기고 10분 넘게 바뀌지 않은 옛 세대를 지웁니다. 프로덕션 빌드는 스크립트와 HTML의 꾸밈없는 상대 경로를 URL이 들어가는 자리에서만 해시 URL로 바꿉니다. [위젯](01-dx-and-dsl.md) · [에셋 참조 치환](03-adapters-and-pipeline.md)
 - **#1 · 외부 뷰포트** (2026-11-26). 호스트가 소유한 디바이스와 프레임 타깃, CPU 픽셀 대체, 웹 캔버스의 수명·입력·색 형식을 정했습니다. [뷰포트 v1](03-adapters-and-pipeline.md#viewport-v1)
 - **#2 · 프로덕션 서빙과 옵트인 웹뷰** (2026-11-26). 정적 번들 파일 형식과 라우트 우선순위, 취소 가능한 인프로세스 SSR 시그니처, 웹뷰 이벤트의 순서·중복·리로드 복구 조건을 확정했습니다. [번들 v1](03-adapters-and-pipeline.md#bundle-v1) · [SSR v1](03-adapters-and-pipeline.md#ssr-v1) · [웹뷰 v1](03-adapters-and-pipeline.md#webview-v1)
