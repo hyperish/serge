@@ -22,6 +22,10 @@ pub struct Package {
     pub cdylib: bool,
     /// `[package.metadata.serge] web = true`.
     pub web: bool,
+    /// `[package.metadata.serge] desktop`, when the package says: whether
+    /// bare `dev` opens the desktop window. `None` for a package from
+    /// before the key, which opens it as before.
+    pub desktop: Option<bool>,
     /// Binary target names.
     pub bins: Vec<String>,
     /// Feature names.
@@ -83,6 +87,7 @@ impl Workspace {
                     lib_name: lib.map(|t| s(&t["name"]).replace('-', "_")),
                     cdylib: lib.is_some_and(|t| kinds(t).iter().any(|k| k == "cdylib")),
                     web: p["metadata"]["serge"]["web"].as_bool().unwrap_or(false),
+                    desktop: p["metadata"]["serge"]["desktop"].as_bool(),
                     bins: targets
                         .iter()
                         .filter(|t| kinds(t).iter().any(|k| k == "bin"))
@@ -100,6 +105,41 @@ impl Workspace {
             target_dir: PathBuf::from(s(&v["target_directory"])),
             packages,
         })
+    }
+
+    /// Whether `package` is an app `dev` can run here: it has the page or
+    /// the desktop window.
+    fn runs_here(package: &Package) -> bool {
+        package.web || package.desktop == Some(true)
+    }
+
+    /// Whether the workspace has an app `dev` can run.
+    pub fn has_app(&self) -> bool {
+        self.packages.iter().any(Self::runs_here)
+    }
+
+    /// The app to run: `name` if given, else the only package with
+    /// `[package.metadata.serge] web = true` or `desktop = true`.
+    pub fn app(&self, name: Option<&str>) -> Result<&Package, Error> {
+        if name.is_some() {
+            return self.web_app(name);
+        }
+        let apps: Vec<_> = self
+            .packages
+            .iter()
+            .filter(|p| Self::runs_here(p))
+            .collect();
+        match apps.as_slice() {
+            [one] => Ok(one),
+            [] => Err(Error::new("no serge app in this workspace").hint(
+                "add `[package.metadata.serge]` with `web = true` or `desktop = true` to the app's Cargo.toml, or pass `-p <package>`",
+            )),
+            many => Err(Error::new(format!(
+                "several apps: {}",
+                many.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+            ))
+            .hint("choose one with `-p <package>`")),
+        }
     }
 
     /// The web app to build: `name` if given, else the only package with
