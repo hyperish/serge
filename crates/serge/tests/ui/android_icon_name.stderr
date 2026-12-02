@@ -1,0 +1,5 @@
+error: "cube.fill" is not an Android drawable resource name (R.drawable.<name>): use lowercase a-z, 0-9 and _, starting with a letter, and not a Java keyword
+  --> tests/ui/android_icon_name.rs:10:24
+   |
+10 |     ui! { Row { Icon { "cube.fill" } Text { "{state.name}" } } }
+   |                        ^^^^^^^^^^^

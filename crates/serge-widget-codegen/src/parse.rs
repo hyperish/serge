@@ -5,6 +5,23 @@ use syn::{
     spanned::Spanned,
 };
 
+/// Android's file resource name rule (lowercase letters, digits and `_`, not
+/// a Java keyword: the resource compiler rejects those symbols), with a
+/// lowercase letter first (`docs/01-dx-and-dsl.md` §1, `Icon`의 이름).
+fn drawable_name(name: &str) -> bool {
+    // aapt2's list (tools/aapt2/java/JavaClassGenerator.cpp).
+    const JAVA_KEYWORDS: &str = "abstract assert boolean break byte case catch char class \
+        const continue default do double else enum extends final finally float for goto if \
+        implements import instanceof int interface long native new package private protected \
+        public return short static strictfp super switch synchronized this throw throws \
+        transient try void volatile while true false null";
+    name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !JAVA_KEYWORDS.split_ascii_whitespace().any(|k| k == name)
+}
+
 struct Raw {
     kind: Ident,
     body: proc_macro2::TokenStream,
@@ -171,7 +188,20 @@ impl Widget {
             }
             "Icon" => {
                 let icon: LitStr = syn::parse2(raw.body)?;
-                Ok(Node::Icon(icon.value()))
+                let name = icon.value();
+                // Kotlin references the icon as R.drawable.<name>, so only a
+                // name Android can give a drawable reaches the source.
+                if !self.platform.is_apple() && !drawable_name(&name) {
+                    return Err(syn::Error::new(
+                        icon.span(),
+                        format!(
+                            "{name:?} is not an Android drawable resource name (R.drawable.<name>): \
+                             use lowercase a-z, 0-9 and _, starting with a letter, \
+                             and not a Java keyword"
+                        ),
+                    ));
+                }
+                Ok(Node::Icon(name))
             }
             "ProgressBar" => {
                 let Progress(expr) = syn::parse2(raw.body)?;
