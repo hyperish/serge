@@ -141,14 +141,22 @@ fn render_widget(w: Widget, view: &View, theme: &Theme, out: &mut String) {
                     },
                 );
             }
-            Attr::InputText | Attr::Placeholder | Attr::Href => {
+            Attr::InputText | Attr::Placeholder => {
                 let name = match attr {
                     Attr::InputText => "value",
-                    Attr::Placeholder => "placeholder",
-                    _ => "href",
+                    _ => "placeholder",
                 };
                 attributes.insert(name, v.as_str().to_owned());
             }
+            // The same decision the DOM makes when it adopts this element.
+            Attr::Href => match serge_core::link_href(v.as_str()) {
+                Some(href) => {
+                    attributes.insert("href", href);
+                }
+                None => {
+                    attributes.remove("href");
+                }
+            },
             Attr::Disabled => {
                 if v.as_bool() {
                     attributes.insert("disabled", String::new());
@@ -214,5 +222,63 @@ mod tests {
         });
         assert!(output.contains("aria-label=\"A &amp; B\""));
         assert!(output.contains("role=\"img\""));
+    }
+
+    fn link(to: &str) -> String {
+        use serge_core::builder::{Build, Dyn, Lit};
+        use serge_core::widgets::Link;
+        let to = to.to_owned();
+        render_element(&Scope::root(), &Theme::LIGHT, move || {
+            Link::__new()
+                .to(Dyn(move || to.clone()))
+                .__text(Lit("Open"))
+                .build()
+        })
+    }
+
+    #[test]
+    fn link_renders_no_script_or_data_url() {
+        // What a browser reads as these schemes (WHATWG URL: leading C0
+        // controls and spaces are stripped, tabs and newlines removed
+        // anywhere, the scheme is case-insensitive).
+        let mut targets = vec![
+            "javascript:alert(1)".to_owned(),
+            "JavaScript:alert(1)".to_owned(),
+            "java\tscr\nipt\r:alert(1)".to_owned(),
+            "javascript:alert(1)\u{0} ".to_owned(),
+            "data:text/html,<script>alert(1)</script>".to_owned(),
+            "vbscript:msgbox(1)".to_owned(),
+            "blob:https://example.com/0".to_owned(),
+            "file:///etc/passwd".to_owned(),
+        ];
+        targets.extend((0..=0x20u8).map(|b| format!("{}javascript:alert(1)", b as char)));
+        for to in targets {
+            let html = link(&to);
+            assert!(!html.contains(" href="), "{to:?} rendered {html}");
+        }
+    }
+
+    #[test]
+    fn link_href_is_the_value_the_dom_sets() {
+        for to in [
+            "about",
+            "notes/1",
+            "/projects/7?tab=files&x=\"1\"",
+            "#top",
+            " https://example.com/\t",
+            "mailto:a@example.com",
+            "javascript:alert(1)",
+            "data:text/html,x",
+        ] {
+            let html = link(to);
+            match serge_core::link_href(to) {
+                Some(href) => assert!(
+                    html.contains(&format!(" href=\"{}\"", escape_html(&href))),
+                    "{to:?} rendered {html}"
+                ),
+                None => assert!(!html.contains(" href="), "{to:?} rendered {html}"),
+            }
+        }
+        assert!(link("notes/1").contains(" href=\"notes/1\""));
     }
 }

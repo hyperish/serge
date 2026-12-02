@@ -920,9 +920,16 @@ fn set_attr(
                 i.set_step(&if s > 0.0 { fmt_num(s) } else { "any".into() });
             }
         }
-        (_, Attr::Href) => {
-            let _ = el.set_attribute("href", v.as_str());
-        }
+        // The same decision server rendering made for an adopted element; a
+        // rejected target also removes an earlier, accepted one.
+        (_, Attr::Href) => match serge_core::link_href(v.as_str()) {
+            Some(href) => {
+                let _ = el.set_attribute("href", &href);
+            }
+            None => {
+                let _ = el.remove_attribute("href");
+            }
+        },
         (_, Attr::Disabled) => {
             if v.as_bool() {
                 let _ = el.set_attribute("disabled", "");

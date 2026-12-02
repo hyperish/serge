@@ -322,6 +322,37 @@ async fn links_and_history_drive_the_router() {
     );
 }
 
+#[component]
+pub fn LinkTargets() -> Element {
+    let to = signal(String::from("notes/1"));
+    ui! {
+        Stack {
+            Link { to: "javascript:alert(1)", "Baked" }
+            Link { to: to(), "Live" }
+            Button { text: "Script", clicked => { to.set("java\tscript:alert(1)".into()); } }
+            Button { text: "Mail", clicked => { to.set(" mailto:a@example.com".into()); } }
+        }
+    }
+}
+
+/// The DOM decides `href` with the function server rendering uses
+/// (`serge-web-ssr` checks its output against it), so an adopted element
+/// keeps the server's value.
+#[wasm_bindgen_test]
+fn links_get_the_href_server_rendering_gives_them() {
+    let c = container();
+    let _m = mount(&c, Scope::root(), || ui! { LinkTargets {} });
+    let href = |text| find(&c, ".serge-link", text).get_attribute("href");
+    assert_eq!(href("Baked"), None);
+    assert_eq!(href("Baked"), serge_core::link_href("javascript:alert(1)"));
+    assert_eq!(href("Live").as_deref(), Some("notes/1"));
+    find(&c, ".serge-button", "Script").click();
+    assert_eq!(href("Live"), None, "a rejected target removes the old href");
+    find(&c, ".serge-button", "Mail").click();
+    assert_eq!(href("Live").as_deref(), Some("mailto:a@example.com"));
+    assert_eq!(href("Live"), serge_core::link_href(" mailto:a@example.com"));
+}
+
 #[model]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wait {
