@@ -21,7 +21,10 @@ RETRY = ["-retry-tests-on-failure", "-test-iterations", "2"]
 
 def prepare(root, cli):
     app = root / "ios-sdk"
-    subprocess.run([cli, "init", app.name, "--template", "serge-app"], cwd=root, check=True)
+    # hyve 0.1.3 writes only the platforms asked for (web by default); these
+    # tests need the Xcode project, so they ask for what 0.1.2 always wrote.
+    subprocess.run([cli, "init", app.name, "--template", "serge-app",
+                    "--platforms", "web,desktop,ios"], cwd=root, check=True)
     manifest = app / "Cargo.toml"
     deps = f"""[dependencies]
 hyve = {{ path = {json.dumps(str(HYVE / "crates/hyve"))} }}

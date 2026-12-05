@@ -51,7 +51,10 @@ def confirming_links(root, udid):
 
 def prepare(directory, cli):
     app = directory / "ios-slot"
-    subprocess.run([cli, "init", app.name, "--template", "serge-app"], cwd=directory, check=True)
+    # hyve 0.1.3 writes only the platforms asked for (web by default); these
+    # tests need the Xcode project, so they ask for what 0.1.2 always wrote.
+    subprocess.run([cli, "init", app.name, "--template", "serge-app",
+                    "--platforms", "web,desktop,ios"], cwd=directory, check=True)
     manifest = app / "Cargo.toml"
     dependencies = f"""[dependencies]
 hyve = {{ path = {json.dumps(str(HYVE / "crates/hyve"))} }}
