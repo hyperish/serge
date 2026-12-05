@@ -136,7 +136,11 @@ impl Tools {
 
     /// `cargo install <package> --version =<version> --locked --root <root>`,
     /// run in `dir` so that no workspace's configuration shapes a tool that
-    /// others share.
+    /// others share, and built in a folder of its own there
+    /// (`dir/.build/<package>-<version>`, removed once installed), as `hyve`
+    /// installs its own tools. A page's stage gets
+    /// `CARGO_TARGET_DIR=<target>/ui` from `hyve dev`, where the tool's
+    /// release build would otherwise stay.
     fn install_into(
         &self,
         root: &Path,
@@ -158,6 +162,7 @@ impl Tools {
         let rest = std::env::var_os("PATH").unwrap_or_default();
         let folders = std::iter::once(root.join("bin")).chain(std::env::split_paths(&rest));
         let path = std::env::join_paths(folders).unwrap_or(rest.clone());
+        let build = dir.join(".build").join(format!("{package}-{version}"));
         let status = Command::new(&self.cargo)
             .args(["install", package, "--version"])
             .arg(format!("={version}"))
@@ -165,10 +170,12 @@ impl Tools {
             .arg(root)
             .current_dir(dir)
             .env("PATH", path)
+            .env("CARGO_TARGET_DIR", &build)
             .stdin(Stdio::null())
             .status()
             .map_err(|e| failed(format!("could not run cargo: {e}")))?;
         if status.success() {
+            let _ = std::fs::remove_dir_all(&build);
             Ok(())
         } else {
             Err(failed("`cargo install` failed; its output is above".into()))
@@ -207,16 +214,19 @@ mod tests {
     }
 
     /// Stand-ins in `dir`: no `wasm-bindgen` on the path, a `cargo` whose
-    /// `install` logs its arguments and leaves a `wasm-bindgen` that says
-    /// `installs`, a `rustc` that names `dir/libdir` as the target's
-    /// folder, and a `rustup` that logs and makes that folder.
+    /// `install` logs its arguments, writes the `CARGO_TARGET_DIR` it got to
+    /// `dir/target-dir` (and builds there when that is inside `dir`) and
+    /// leaves a `wasm-bindgen` that says `installs`, a `rustc` that names
+    /// `dir/libdir` as the target's folder, and a `rustup` that logs and
+    /// makes that folder.
     fn tools(dir: &Path, install: bool, installs: &str) -> Tools {
         let log = dir.join("log");
         script(
             &dir.join("cargo"),
             &format!(
-                "echo \"cargo $*\" >> {log}\nmkdir -p \"$7/bin\"\nprintf '#!/bin/sh\\necho wasm-bindgen {installs}\\n' > \"$7/bin/wasm-bindgen\"\nchmod +x \"$7/bin/wasm-bindgen\"",
-                log = log.display()
+                "echo \"cargo $*\" >> {log}\nprintf '%s' \"$CARGO_TARGET_DIR\" > \"{dir}/target-dir\"\ncase \"$CARGO_TARGET_DIR\" in \"{dir}\"/*) mkdir -p \"$CARGO_TARGET_DIR/release\" ;; esac\nmkdir -p \"$7/bin\"\nprintf '#!/bin/sh\\necho wasm-bindgen {installs}\\n' > \"$7/bin/wasm-bindgen\"\nchmod +x \"$7/bin/wasm-bindgen\"",
+                log = log.display(),
+                dir = dir.display()
             ),
         );
         script(
@@ -271,6 +281,26 @@ mod tests {
             assert_eq!(tools.wasm_bindgen(Some("0.2.130")).unwrap(), program);
         }
         assert_eq!(log(&dir), "");
+    }
+
+    /// The install builds in a folder of its own beside the installed tools,
+    /// not in the `CARGO_TARGET_DIR` this process has (a page's stage has
+    /// `<target>/ui`), and removes that folder once installed.
+    #[test]
+    fn an_install_builds_in_a_folder_of_its_own_and_removes_it() {
+        let dir = temp();
+        let tools = tools(&dir, true, "0.2.130");
+        tools.wasm_bindgen(Some("0.2.130")).unwrap();
+
+        let build = dir.join("kept/.build/wasm-bindgen-cli-0.2.130");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("target-dir")).unwrap(),
+            build.display().to_string()
+        );
+        // The stand-in built there (`.build` is left from that), and the
+        // build folder itself is gone.
+        assert!(dir.join("kept/.build").is_dir());
+        assert!(!build.exists());
     }
 
     fn tools_like(tools: &Tools) -> Tools {
