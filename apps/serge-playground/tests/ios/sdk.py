@@ -61,7 +61,10 @@ def xcode_test(args, cwd, results, watch=None, timeout=720):
 NEEDLES = (b".SergeWidgets", b"ReadExportHomeIntent", b"Read ExportHome")
 ABOUT_APP = ('(eventMessage CONTAINS[c] "ios-sdk" OR eventMessage CONTAINS[c] "SergeWidgets" '
              'OR eventMessage CONTAINS[c] "ExportHome") AND subsystem != "com.apple.dt.xctest"')
-TOOLKIT = 'subsystem == "com.apple.shortcuts" AND category BEGINSWITH "ToolKit"'
+
+
+def device_data(udid):
+    return Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
 
 
 def mentions(root, needles):
@@ -88,12 +91,64 @@ def mentions(root, needles):
     return {needle.decode(): sorted(files) for needle, files in found.items()}
 
 
-def sim_log(udid, predicate, *since):
-    """The simulator's log entries matching `predicate`, over the last 30
-    minutes or since a local time."""
-    window = ["--start", since[0]] if since else ["--last", "30m"]
+def containing(paths, needle):
+    """The first of `paths` whose bytes contain `needle`, or None."""
+    for path in paths:
+        try:
+            if needle in path.read_bytes():
+                return path
+        except OSError:
+            pass
+    return None
+
+
+def toolkit_lists_intent(udid):
+    """The file of Shortcuts' ToolKit index, which its action search reads,
+    that holds the generated intent, or None. `Tools-active` links to the
+    database in use."""
+    folder = device_data(udid) / "Library/Shortcuts/ToolKit"
+    active = folder / "Tools-active"
+    databases = [active.resolve()] if active.is_symlink() else sorted(folder.glob("Tools-*.sqlite"))
+    return containing([path for db in databases for path in (db, Path(f"{db}-wal"))], b"ReadExportHomeIntent")
+
+
+def wait_for_shortcuts_index(udid, seconds=480):
+    """Wait until Shortcuts' ToolKit index holds the generated intent.
+
+    The first launch of Shortcuts on a fresh simulator erases ToolKit's tool
+    database and indexes every action on the device again. On hosted runners
+    that took from 26 s to about 4 minutes, and the UI test used to start
+    searching about 20 s after the launch and give up after 2 minutes; when
+    the reindex lost that race, Shortcuts found no Read ExportHome action."""
+    started = time.monotonic()
+    note = 60
+    while not (found := toolkit_lists_intent(udid)):
+        waited = time.monotonic() - started
+        if waited > seconds:
+            print(f"Shortcuts' ToolKit index did not list ReadExportHomeIntent within {seconds} s; "
+                  "running the test anyway", flush=True)
+            return
+        if waited > note:
+            print(f"Waiting for Shortcuts' ToolKit index to list ReadExportHomeIntent ({waited:.0f} s)", flush=True)
+            note += 60
+        time.sleep(3)
+    print(f"Shortcuts' ToolKit index lists ReadExportHomeIntent after {time.monotonic() - started:.0f} s "
+          f"({found.name})", flush=True)
+
+
+def report_widget_descriptor(udid):
+    """Print whether chronod has stored the ExportHome widget kind. Both widget
+    surfaces list the app only after chronod's descriptor query for the
+    extension, which SpringBoard starts on the app's first foreground launch."""
+    db = device_data(udid) / "Library/chronod"
+    stored = containing([db / "chrono.sql", db / "chrono.sql-wal"], b"ExportHome")
+    print(f"chronod's store {'names' if stored else 'does not name'} the ExportHome widget kind", flush=True)
+
+
+def sim_log(udid, predicate):
+    """The simulator's log entries matching `predicate` over the last 30 minutes."""
     try:
-        return sim("spawn", udid, "log", "show", *window, "--style", "compact", "--info", "--debug",
+        return sim("spawn", udid, "log", "show", "--last", "30m", "--style", "compact", "--info", "--debug",
                    "--predicate", predicate, timeout=180)
     except subprocess.SubprocessError as exc:
         return f"log show failed: {exc!r}"
@@ -105,11 +160,11 @@ def entries(log):
 
 
 def diagnose(udid, label):
-    """Record what the simulator knows about the app at this point: which
-    processes logged about it, what Shortcuts' ToolKit indexer did, and which
-    system stores name the widget extension or the generated intent. The job
-    prints a summary and uploads SERGE_SIM_DIAGNOSTICS with the full logs and a
-    screenshot."""
+    """Record what the simulator knows about the app when a surface does not
+    list it: which processes logged about it, what Shortcuts' ToolKit indexer
+    did, and which system stores name the widget extension or the generated
+    intent. The job prints a summary and uploads SERGE_SIM_DIAGNOSTICS with the
+    full logs and a screenshot."""
     target = os.environ.get("SERGE_SIM_DIAGNOSTICS")
     if not target:
         return
@@ -121,20 +176,17 @@ def diagnose(udid, label):
     (out / f"{stem}.log").write_text(about)
     shortcuts = sim_log(udid, 'subsystem == "com.apple.shortcuts"')
     (out / f"{stem}-shortcuts.log").write_text(shortcuts)
-    stores = mentions(Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data", NEEDLES)
+    stores = mentions(device_data(udid), NEEDLES)
     try:
         sim("io", udid, "screenshot", str(out / f"{stem}.png"), stderr=subprocess.DEVNULL, timeout=60)
     except subprocess.SubprocessError:
         pass
     processes = Counter(re.findall(r"(?m)^\S+ \S+ +\w+ +([^\s\[]+)\[", about))
-    categories = Counter(re.findall(r"\[com\.apple\.shortcuts:([^\]]+)\]", shortcuts))
     toolkit = [e for e in entries(shortcuts) if "[com.apple.shortcuts:ToolKit" in e]
-    seeds = [e[11:19] for e in toolkit if "Policy: seed" in e]
+    milestones = [re.sub(r"\s+", " ", e)[11:19] + " " + m for e in toolkit
+                  for m in ["shortcuts app must have launched", "Erasing tool database", "Reindex complete"] if m in e]
     print(f"DIAG {label}: log lines about the app by process {dict(processes.most_common(14))}", flush=True)
-    print(f"DIAG {label}: com.apple.shortcuts lines by category {dict(categories.most_common(12))}", flush=True)
-    print(f"DIAG {label}: {len(toolkit)} ToolKit lines"
-          + (f", {toolkit[0][11:19]} to {toolkit[-1][11:19]}" if toolkit else "")
-          + f"; seed changesets at {seeds}", flush=True)
+    print(f"DIAG {label}: ToolKit milestones {milestones}", flush=True)
     for needle, files in stores.items():
         print(f"DIAG {label}: stores containing {needle!r}: {files}", flush=True)
     print(f"DIAG {label}: took {time.monotonic() - started:.0f} s", flush=True)
@@ -148,45 +200,21 @@ def restart(udid):
     print(f"Restarted the simulator in {time.monotonic() - started:.0f} s", flush=True)
 
 
-def wait_for_toolkit(udid, seconds=300):
-    """The remedy for the Shortcuts action search: the same boot, Shortcuts
-    closed, a fixed wait. A restart did not help there (job 145951387144): the
-    search reads Shortcuts' ToolKit index, which siriactionsd was still seeding
-    and seeded again from the start after the restart. The log shows what
-    ToolKit does during the wait."""
-    subprocess.run(["xcrun", "simctl", "terminate", udid, "com.apple.shortcuts"], capture_output=True)
-    since = time.strftime("%Y-%m-%d %H:%M:%S")
-    until = time.monotonic() + seconds
-    shown = 0
-    while (left := until - time.monotonic()) > 0:
-        time.sleep(min(30, left))
-        found = entries(sim_log(udid, TOOLKIT, since))
-        for entry in found[shown:shown + 20]:
-            print("TOOLKIT", re.sub(r"\s+", " ", entry)[:400], flush=True)
-        shown = len(found)
-    print(f"Waited {seconds} s on the same boot; ToolKit logged {shown} lines meanwhile", flush=True)
-
-
-def rerun_if_unlisted(name, udid, attempt, remedy, diagnose_pass=False):
+def rerun_if_unlisted(name, udid, attempt, remedy):
     """Run a UI scenario that needs iOS to list the installed app in a system
-    surface. If its test reports that iOS does not list the app at all, apply
-    `remedy` (text, function), run the scenario once more, and say so in the log.
-    Any other failure fails the scenario without a rerun.
+    surface. If its test reports that iOS does not list the app at all, record
+    diagnostics, apply `remedy` (text, function), run the scenario once more,
+    and say so in the log. Any other failure fails the scenario without a rerun.
 
-    On hosted runners the Home Screen widget gallery, the Lock Screen widget
-    chooser and the Shortcuts action search each sometimes miss the app that
-    was installed right after the simulator's first boot. The widget surfaces
-    kept missing it when xcodebuild retried the test 30 s later; Shortcuts kept
-    missing it through a 90 s search and after a restart.
+    The Home Screen widget gallery and the Lock Screen widget chooser sometimes
+    missed the app on hosted runners and kept missing it when xcodebuild
+    retried the test 30 s later; a restart is the remedy tried there.
 
     `attempt(n)` runs the scenario and returns (failure or None, UNLISTED reports)."""
     label = re.sub(r"\W+", "-", name.lower())
     action, apply = remedy
-    diagnose(udid, f"{label}-before")
     failure, unlisted = attempt(1)
     if failure is None:
-        if diagnose_pass:
-            diagnose(udid, f"{label}-passed")
         return
     if not unlisted:
         raise AssertionError(failure)
@@ -203,7 +231,7 @@ def rerun_if_unlisted(name, udid, attempt, remedy, diagnose_pass=False):
 
 
 RESTART = ("restart the simulator", restart)
-WAIT = ("wait 5 minutes on the same boot with Shortcuts closed", wait_for_toolkit)
+WAIT = ("wait up to 5 more minutes for Shortcuts' ToolKit index", lambda udid: wait_for_shortcuts_index(udid, 300))
 
 
 def prepare(root, cli):
@@ -285,6 +313,7 @@ def run_shortcut(root, udid):
             if stale := signals(udid, marker):
                 (stale / marker).unlink()
         sim("openurl", udid, "shortcuts://create-shortcut")
+        wait_for_shortcuts_index(udid)
         runner, value, copied = None, None, False
 
         def watch():
@@ -299,7 +328,7 @@ def run_shortcut(root, udid):
         code, unlisted = xcode_test(args, project, root / f"Shortcuts-{n}.xcresult", watch=watch)
         return (None if code == 0 and copied else f"Shortcuts UI exited {code}, clipboard: {value!r}"), unlisted
 
-    rerun_if_unlisted("Shortcuts action search", udid, attempt, WAIT, diagnose_pass=True)
+    rerun_if_unlisted("Shortcuts action search", udid, attempt, WAIT)
 
 
 def verify_lock_screen(root, bundle):
@@ -314,6 +343,7 @@ def verify_lock_screen(root, bundle):
         project, args = project_for(root, HERE / "LockWidget.swift", udid, root / "LockWidget.xcresult")
 
         def attempt(n):
+            report_widget_descriptor(udid)
             code, unlisted = xcode_test(args + RETRY, project, root / f"LockWidget-{n}.xcresult")
             return (None if code == 0 else f"xcodebuild test exited {code}"), unlisted
 
@@ -446,6 +476,7 @@ def verify(root):
             check(mode, result)
 
         def home_widget(n):
+            report_widget_descriptor(udid)
             code, unlisted = xcode_test(args + RETRY + ["-only-testing:" + HOME_WIDGET], project,
                                         results.with_name(f"HomeWidget-{n}.xcresult"))
             return (None if code == 0 else f"xcodebuild test exited {code}"), unlisted
