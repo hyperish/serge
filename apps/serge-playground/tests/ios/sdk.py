@@ -112,6 +112,24 @@ def toolkit_lists_intent(udid):
     return containing([path for db in databases for path in (db, Path(f"{db}-wal"))], b"ReadExportHomeIntent")
 
 
+def wait_until(found, what, seconds):
+    """Poll `found()` every 3 s until it returns a file or `seconds` pass, and
+    say how long that took. Returns that file, or None after the deadline."""
+    started = time.monotonic()
+    note = 60
+    while not (path := found()):
+        waited = time.monotonic() - started
+        if waited > seconds:
+            print(f"{what}: not within {seconds} s; running the test anyway", flush=True)
+            return None
+        if waited > note:
+            print(f"{what}: still waiting ({waited:.0f} s)", flush=True)
+            note += 60
+        time.sleep(3)
+    print(f"{what}: after {time.monotonic() - started:.0f} s ({path.name})", flush=True)
+    return path
+
+
 def wait_for_shortcuts_index(udid, seconds=480):
     """Wait until Shortcuts' ToolKit index holds the generated intent.
 
@@ -120,29 +138,21 @@ def wait_for_shortcuts_index(udid, seconds=480):
     that took from 26 s to about 4 minutes, and the UI test used to start
     searching about 20 s after the launch and give up after 2 minutes; when
     the reindex lost that race, Shortcuts found no Read ExportHome action."""
-    started = time.monotonic()
-    note = 60
-    while not (found := toolkit_lists_intent(udid)):
-        waited = time.monotonic() - started
-        if waited > seconds:
-            print(f"Shortcuts' ToolKit index did not list ReadExportHomeIntent within {seconds} s; "
-                  "running the test anyway", flush=True)
-            return
-        if waited > note:
-            print(f"Waiting for Shortcuts' ToolKit index to list ReadExportHomeIntent ({waited:.0f} s)", flush=True)
-            note += 60
-        time.sleep(3)
-    print(f"Shortcuts' ToolKit index lists ReadExportHomeIntent after {time.monotonic() - started:.0f} s "
-          f"({found.name})", flush=True)
+    wait_until(lambda: toolkit_lists_intent(udid), "Shortcuts' ToolKit index lists ReadExportHomeIntent", seconds)
 
 
-def report_widget_descriptor(udid):
-    """Print whether chronod has stored the ExportHome widget kind. Both widget
-    surfaces list the app only after chronod's descriptor query for the
-    extension, which SpringBoard starts on the app's first foreground launch."""
+def wait_for_widget_descriptor(udid, seconds=300):
+    """Wait until chronod has stored the ExportHome widget descriptor.
+
+    Both widget surfaces list only apps whose descriptors chronod has cached.
+    It drops the extension's at install and queries them after SpringBoard
+    sees the app's first foreground launch. In every passing run its store
+    named ExportHome before the widget scenario; in a failing one it did not
+    82 s before the test opened the Lock Screen chooser, which then listed
+    only Health (job 145981533252)."""
     db = device_data(udid) / "Library/chronod"
-    stored = containing([db / "chrono.sql", db / "chrono.sql-wal"], b"ExportHome")
-    print(f"chronod's store {'names' if stored else 'does not name'} the ExportHome widget kind", flush=True)
+    wait_until(lambda: containing([db / "chrono.sql", db / "chrono.sql-wal"], b"ExportHome"),
+               "chronod's store names the ExportHome widget kind", seconds)
 
 
 def sim_log(udid, predicate):
@@ -211,9 +221,9 @@ def rerun_if_unlisted(name, udid, attempt, remedy):
     diagnostics, apply `remedy` (text, function), run the scenario once more,
     and say so in the log. Any other failure fails the scenario without a rerun.
 
-    The Home Screen widget gallery and the Lock Screen widget chooser sometimes
-    missed the app on hosted runners and kept missing it when xcodebuild
-    retried the test 30 s later; a restart is the remedy tried there.
+    Each surface's scenario first waits for the signal that iOS has indexed
+    the app for it (wait_for_widget_descriptor, wait_for_shortcuts_index);
+    this rerun covers a surface that still does not list the app.
 
     `attempt(n)` runs the scenario and returns (failure or None, UNLISTED reports)."""
     label = re.sub(r"\W+", "-", name.lower())
@@ -348,7 +358,7 @@ def verify_lock_screen(root, bundle):
         project, args = project_for(root, HERE / "LockWidget.swift", udid, root / "LockWidget.xcresult")
 
         def attempt(n):
-            report_widget_descriptor(udid)
+            wait_for_widget_descriptor(udid)
             code, unlisted = xcode_test(args + RETRY, project, root / f"LockWidget-{n}.xcresult")
             return (None if code == 0 else f"xcodebuild test exited {code}"), unlisted
 
@@ -481,7 +491,7 @@ def verify(root):
             check(mode, result)
 
         def home_widget(n):
-            report_widget_descriptor(udid)
+            wait_for_widget_descriptor(udid)
             code, unlisted = xcode_test(args + RETRY + ["-only-testing:" + HOME_WIDGET], project,
                                         results.with_name(f"HomeWidget-{n}.xcresult"))
             return (None if code == 0 else f"xcodebuild test exited {code}"), unlisted
