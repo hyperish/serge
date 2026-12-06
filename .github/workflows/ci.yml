@@ -402,9 +402,19 @@ jobs:
           cargo build --locked --manifest-path ../hyve/Cargo.toml -p hyve
           cargo build --locked -p serge-cli
       - name: Exercise UIKit sheets, WidgetKit storage and ActivityKit in a private simulator
+        env:
+          SERGE_SIM_DIAGNOSTICS: ${{ runner.temp }}/ios-sdk-diagnostics
         run: |
           export PATH="$PWD/target/debug:$PATH"
           python3 -Bu apps/serge-playground/tests/ios/sdk.py
+      - name: Keep what the simulator logged about the app's widget extension
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-sdk-diagnostics-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-sdk-diagnostics
+          if-no-files-found: ignore
+          retention-days: 14
 
   windows:
     name: Windows native IPC, windows and WebView2

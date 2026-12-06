@@ -40,7 +40,12 @@ final class ShortcutsTest: XCTestCase {
                     fields.firstMatch.typeText(title)
                 }
             }
-            XCTAssertTrue(result.waitForExistence(timeout: 20), shortcuts.debugDescription)
+            let listed = result.waitForExistence(timeout: 20)
+            if !listed && title == "Read ExportHome" && fields.firstMatch.value as? String == title {
+                // sdk.py restarts the simulator once on this report.
+                print("SERGE-APP-UNLISTED: Shortcuts finds no Read ExportHome action for that search")
+            }
+            XCTAssertTrue(listed, shortcuts.debugDescription)
             result.tap()
         }
         add("Read ExportHome")
