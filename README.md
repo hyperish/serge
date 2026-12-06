@@ -35,7 +35,7 @@ pub fn CounterCard() -> Element {
 
 ## 써 보기 (1차 프로토타입, 2026-11-25)
 
-`apps/serge-playground`는 위 `CounterCard`와 [`01-dx-and-dsl.md`](docs/01-dx-and-dsl.md)의 예시(`project_feature`·`ProjectEditorCard`·`RealtimeTelemetry`)를 한 앱으로 묶은 쇼케이스입니다. `hyve`·`orbic`은 아직 배포 전이라 이 레포 옆에 `../hyve`, `../orbic`이 있어야 합니다. Rust `1.94` 이상이 필요합니다.
+`apps/serge-playground`는 위 `CounterCard`와 [`01-dx-and-dsl.md`](docs/01-dx-and-dsl.md)의 예시(`project_feature`·`ProjectEditorCard`·`RealtimeTelemetry`)를 한 앱으로 묶은 쇼케이스입니다. 워크스페이스가 `hyve`·`orbic`을 형제 경로(`../hyve`, `../orbic`)로 의존하므로 이 레포 옆에 두 레포가 있어야 합니다. Rust `1.94` 이상이 필요합니다.
 
 **데스크톱 창** (백엔드를 같은 프로세스에서 실행, 포트 없음):
 
@@ -46,7 +46,7 @@ cargo run -p serge-playground --features server
 **웹 브라우저** (`hyve dev`, 명령 하나):
 
 ```sh
-# 처음 한 번: hyve와 두 프레임워크의 도구 설치 (hyve·orbic이 배포되기 전이라 경로로 설치)
+# 처음 한 번: hyve와 두 프레임워크의 도구 설치 (이 체크아웃과 같은 소스를 쓰도록 경로로 설치)
 cargo install --locked --path ../hyve/crates/hyve
 cargo install --locked --path ../orbic/apps/orbic-cli
 cargo install --locked --path apps/serge-cli
