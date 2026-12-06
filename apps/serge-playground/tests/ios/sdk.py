@@ -162,8 +162,8 @@ def entries(log):
 def diagnose(udid, label):
     """Record what the simulator knows about the app when a surface does not
     list it: which processes logged about it, what Shortcuts' ToolKit indexer
-    did, and which system stores name the widget extension or the generated
-    intent. The job prints a summary and uploads SERGE_SIM_DIAGNOSTICS with the
+    and chronod's descriptor queries did, and which system stores name the
+    widget extension or the generated intent. The job prints a summary and uploads SERGE_SIM_DIAGNOSTICS with the
     full logs and a screenshot."""
     target = os.environ.get("SERGE_SIM_DIAGNOSTICS")
     if not target:
@@ -176,6 +176,8 @@ def diagnose(udid, label):
     (out / f"{stem}.log").write_text(about)
     shortcuts = sim_log(udid, 'subsystem == "com.apple.shortcuts"')
     (out / f"{stem}-shortcuts.log").write_text(shortcuts)
+    descriptors = sim_log(udid, 'subsystem == "com.apple.chrono" AND category BEGINSWITH "descriptor"')
+    (out / f"{stem}-descriptors.log").write_text(descriptors)
     stores = mentions(device_data(udid), NEEDLES)
     try:
         sim("io", udid, "screenshot", str(out / f"{stem}.png"), stderr=subprocess.DEVNULL, timeout=60)
@@ -187,6 +189,9 @@ def diagnose(udid, label):
                   for m in ["shortcuts app must have launched", "Erasing tool database", "Reindex complete"] if m in e]
     print(f"DIAG {label}: log lines about the app by process {dict(processes.most_common(14))}", flush=True)
     print(f"DIAG {label}: ToolKit milestones {milestones}", flush=True)
+    queries = re.findall(r"\[([\w.\-]+)::([\w.\-]+)\] query returned (\d+) descriptors", descriptors)
+    print(f"DIAG {label}: chronod descriptor queries {len(queries)}, "
+          f"for {sorted({extension for _, extension, _ in queries})}", flush=True)
     for needle, files in stores.items():
         print(f"DIAG {label}: stores containing {needle!r}: {files}", flush=True)
     print(f"DIAG {label}: took {time.monotonic() - started:.0f} s", flush=True)

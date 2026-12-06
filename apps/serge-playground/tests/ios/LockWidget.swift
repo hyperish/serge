@@ -64,9 +64,13 @@ final class LockWidget: XCTestCase {
             from.press(forDuration: 0.1, thenDragTo: top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.53)))
             widgetApp = visible(surfaces, "label ==[c] %@", "ios-sdk", timeout: 1)
         }
-        if widgetApp == nil && [poster, board].contains(where: { matching($0, "label ==[c] %@", "Calendar").firstMatch.exists }) {
-            // sdk.py restarts the simulator once on this report.
-            print("SERGE-APP-UNLISTED: the Lock Screen widget chooser lists Calendar but not ios-sdk")
+        if widgetApp == nil && [poster, board].contains(where: { matching($0, "label ==[c] %@", "Add Widgets").firstMatch.exists }) {
+            // The sheet is open. It has come up empty, or with only some of
+            // the apps a passing run lists (Batteries, Calendar, Fitness,
+            // Health, ios-sdk, News). sdk.py restarts the simulator once on
+            // this report.
+            let listed = [poster, board].flatMap { $0.cells.allElementsBoundByIndex.map { $0.label } }.filter { !$0.isEmpty }
+            print("SERGE-APP-UNLISTED: the Lock Screen widget chooser is open and lists \(listed) but not ios-sdk")
         }
         try XCTUnwrap(widgetApp, dumpUI("Lock Screen widget chooser")).tap()
         let panel = poster.state == .runningForeground ? poster : board
