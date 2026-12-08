@@ -2,7 +2,7 @@
 
 > 상태: **제안** · 기준일: 2026-11-25
 
-Phase 1(`v0.1.0`)의 작업 순서와 완료 기준입니다. Phase 1에 들어가는 크레이트는 [`04-open-questions.md`](04-open-questions.md)의 Phase 컷이, 크레이트 구조와 책임은 [`02-architecture.md`](02-architecture.md)가 정합니다. 패밀리 차원의 완료 기준은 `hyperish/docs`의 `00-vision.md`에 있습니다.
+Phase 1(`v0.1.0`)의 작업 순서와 완료 기준입니다. Phase 1에 들어가는 크레이트는 [`04-open-questions.md`](04-open-questions.md)의 Phase 컷이, 크레이트 구조와 책임은 [`02-architecture.md`](02-architecture.md)가 정합니다. 패밀리 차원의 완료 기준은 `hyperish/docs`의 `00-vision.md`에 있습니다. Phase 1 프로토타입 뒤의 목표 "상용 수준 폴리싱"과 그 우선순위 1(serge로 hyperish.co 만들기)은 [§5](#polish-site)에 있습니다.
 
 `serge`는 `hyve`의 `0.1.0-alpha.N` 프리릴리스가 배포된 뒤 그 버전에 의존해 시작합니다(`hyperish/docs` `05-development-rules.md` §5). 7단계의 원격 호출은 `orbic`의 프리릴리스가 있어야 끝까지 검증할 수 있고, `serge` 크레이트는 `orbic`에 의존하지 않으므로 그 검증은 `apps/serge-playground`에서 합니다.
 
@@ -28,7 +28,7 @@ Phase 1(`v0.1.0`)의 작업 순서와 완료 기준입니다. Phase 1에 들어�
 | 7 | `serge-adapter-client` | 인프로세스 연결, 원격 전송(두 레일, 스키마 불일치 폴백, 자격 증명 부착, 언마운트 시 취소) | 1 |
 | 8 | `serge`, `apps/serge-playground`, `hyve-serge` | 재수출과 prelude, 두 타깃을 보여 주는 쇼케이스, `hyve`가 호출하는 도구 단계 | 1~7 |
 
-SSR/SSG, 적응형 웹 UI, 영속 시그널, 데스크톱 시스템 API, 공유 메모리 IPC는 Phase 2이고, 모바일과 위젯 코드젠, 옵트인 웹뷰, 실시간 스트림은 Phase 3입니다.
+SSR/SSG, 적응형 웹 UI, 영속 시그널, 데스크톱 시스템 API, 공유 메모리 IPC는 Phase 2이고, 모바일과 위젯 코드젠, 옵트인 웹뷰, 실시간 스트림은 Phase 3입니다. §5의 hyperish.co 단계는 이 가운데 일반 정적 호스트용 export 어댑터와 페이지별 head를 앞당겨 만듭니다(제안, 2026-12-08).
 
 ## 3. 완료 기준
 
@@ -50,7 +50,7 @@ SSR/SSG, 적응형 웹 UI, 영속 시그널, 데스크톱 시스템 API, 공유 
 |---|---|---|
 | 1 `serge-core` | 구현 | 뷰 트리, 위젯, 뷰 스코프·작업·취소, `PaintCtx`·`ScenePrimitive`, `FromView`(`Ctx`·`Path`·`Query`) |
 | 2 `serge-macros` | 구현 | 문서 예시가 그대로 컴파일(`crates/serge/tests/macros.rs`). 오용 16가지(알 수 없는 위젯·프로퍼티·이벤트·네임스페이스·`web::` 속성·단위, 빠진 `key`·필수 프로퍼티, 자식을 받지 않는 컴포넌트, 타입 불일치, 깨진 값·`if`·`for`·보간·토큰)가 스팬이 붙은 오류로 끝남(`crates/serge/tests/diagnostics.rs`, 2026-11-25) |
-| 3 `serge-style` | 구현 | 토큰(밝은·어두운 테마), 스타일 IR, CSS 출력 |
+| 3 `serge-style` | 일부 구현, 테마 토큰 모델 **미구현** | 스타일 IR과 CSS 출력은 구현: `Style::to_css`가 노드마다 inline 선언을 냄(`crates/serge-style/src/lib.rs:326-374`). 2026-11-25에는 상태를 "구현", 내용을 "토큰(밝은·어두운 테마), 스타일 IR, CSS 출력"으로 적었으나 토큰 부분이 코드와 달라 2026-12-08에 고침. 토큰은 고정 RGBA 색(`Color`, `lib.rs:9-19`) 7개를 담은 `Theme`(`lib.rs:380-395`)과 그 값 `Theme::LIGHT`·`Theme::DARK`(`lib.rs:399`, `410`)이고, `ui!`의 색 프로퍼티는 고정 `Color`만 받아 테마 색을 가리킬 수 없음(`crates/serge-core/src/widgets.rs:70-88`). 위젯 기본 색은 렌더할 때 고른 테마로 풀려 inline `rgba(…)`로 나가고(`crates/serge-core/src/element.rs:141`, `crates/serge-style/src/lib.rs:64-72`), `--serge-*` 변수(`crates/serge-style/src/lib.rs:421-434`)는 wasm이 넣는 기본 CSS의 규칙만 씀(`crates/serge-web-dom/src/lib.rs:42-102`). 웹은 테마를 `prefers-color-scheme`으로 한 번 고르고(`crates/serge-web-dom/src/lib.rs:15-16, 75-80`), SSG는 늘 밝은 테마로 렌더함(`crates/serge/src/lib.rs:272`). 테마 토큰 모델(`ThemeColor`, 웹은 `var()`)은 §5의 M2에서 만듦(제안, 2026-12-08) |
 | 4 `serge-router` | 구현 | 가드 이동, 화면 전환 시 진행 중 호출 취소, 기능 스코프 유지, 조립 오류(`crates/serge/tests/app.rs`), 프로퍼티가 시그널을 읽는 컴포넌트의 재생성(`crates/serge/tests/native.rs`) |
 | 5 `serge-web-dom`, `serge-web-dev` | 구현, HMR **미완** | 헤드리스 Chrome에서 DOM 테스트(`crates/serge/tests/web.rs`), 데브 서버 테스트, 실제 브라우저로 쇼케이스 전체 흐름(링크·뒤로 가기·입력·`#[server]`·캔버스·라이브 리로드) 확인. 템플릿 복제(2026-11-25): 자리마다 템플릿 하나, 목록 항목은 원소 생성 없이 복제되고 복제본마다 텍스트·위젯별 값·입력 상태·핸들러가 따로 적용됨(`list_items_are_cloned_from_templates`, `per_instance_values_are_not_baked`), 실제 브라우저 흐름 재확인 |
 | 6 네이티브 | CPU·GPU 경로 구현 | 헤드리스 런타임 테스트, 1×·2× CPU 스냅샷, 쇼케이스 전 화면 렌더. GPU 경로(2026-11-25): 모든 프리미티브·반투명·중첩 클립·글자 장면과 쇼케이스 6개 화면을 1×·2×로 GPU와 CPU에서 그려 §1.2 허용 오차 안(쇼케이스는 평균 차 0.03 이하, 32 초과 픽셀 0.006% 이하), 프레임당 드로우콜 1개(`crates/serge-native-gpu/tests/parity.rs`, `apps/serge-playground/tests/backend.rs`). 폴백 정책을 실제 디바이스 생성으로 확인(빌드에 없는 백엔드로 실패시킨 명시 `gpu`는 오류, 자동은 CPU). 실제 창을 열어 CPU 프레임과 GPU 표면·디바이스 생성까지 확인했으나, 화면에 표시된 GPU 픽셀과 화면 캡처·실제 입력은 **미검증**(실행 환경의 화면이 잠겨 창이 가려진 상태로 보고되고, 화면 기록·손쉬운 사용 권한이 없음). 120fps는 측정하지 않음(**미검증**) |
@@ -110,3 +110,65 @@ Pixel Fold API 35에서 가상 힌지를 180°에서 90°로 변경해 WindowMan
 Apple 타깃에서 `serge/native-metal`을 켜면 같은 WGSL을 Metal 셰이더로 컴파일하고 UI 인스턴스와 외부 뷰포트를 같은 Metal 명령 버퍼에 그립니다. M5 Pro에서 256개 사각형을 한 번에 그린 결과는 wgpu 경로와 모든 바이트가 일치했습니다. 같은 화면을 그려 다시 읽는 release 빌드의 21회 측정 중앙값은 Metal 직접 호출 232.6 µs, wgpu 250.5 µs였습니다. 별도로 1×·2× 화면에서 CPU와 픽셀을 대조하고 실제 AppKit 창 두 개에서 표시·독립 종료를 확인했습니다. [네이티브 배치와 비교 테스트](../crates/serge-native-gpu/src/metal.rs) · [외부 뷰포트 검사](../crates/serge-native-gpu/tests/viewports.rs)
 
 vello_cpu 0.4.0의 타깃 초기화 경로를 편입해 전체를 덮는 첫 불투명 사각형을 배경색으로 넘깁니다. 단색 화면은 RGBA 버퍼를 바로 채웁니다. 배율·크기·외곽·반투명도를 바꾼 54개 조합을 원본과 바이트 단위로 대조했습니다. 641×361 단색 프레임 release 중앙값은 13.2 µs(11.1~13.7), 기존 Vello 사각형은 37.3 µs(37.0~38.8)였습니다. [타깃 초기화와 비교 테스트](../crates/serge-native-cpu/src/target/mod.rs)
+
+<a id="polish-site"></a>
+
+## 5. 상용 수준 폴리싱 우선순위 1: serge로 hyperish.co (2026-12-08)
+
+이 절은 Phase 1(`v0.1.0`)의 일이 아니라, 그 뒤의 목표 "상용 수준 폴리싱"에서 serge가 맡는 첫 일입니다. 단계 이름 M0~M5는 §2의 단계 1~8과 다릅니다.
+
+### 목표와 우선순위 (확정, 2026-12-08)
+
+사용자가 2026-12-08에 다음 목표를 "상용 수준 폴리싱"으로 정했습니다. 합격 기준은 아래 네 가지 앱을 실제로 만드는 것입니다.
+
+1. serge로 만든 hyperish.co: 문서, 이미지, SEO, 여러 페이지.
+2. 실시간 채팅: 목록, 실시간 갱신, 인증.
+3. 관리자 대시보드: 표, 폼, 모달.
+4. 실기기에서 도는 모바일 앱 하나.
+
+우선순위는 ① serge 위젯과 웹 기본기, ② orbic 운영, ③ 크로스플랫폼 확인, ④ DX 수치, ⑤ 안정성 정책과 영어 문서 순입니다. 자체 DB 저장 엔진은 만들지 않고, Postgres·SQLite 위에 반응형 데이터 계층을 둡니다. 이 절은 ①과 첫 앱(hyperish.co)을 다룹니다.
+
+사이트의 기본값도 정했습니다. 추천 기본값으로 M0를 시작할지 묻자("Start M0 with the recommended defaults?") 사용자가 "Start M0"라고 답했습니다.
+
+- **언어**: 영어가 먼저입니다. 한국어는 나중에 `/ko/` 아래에 둡니다.
+- **호스팅**: Cloudflare Pages입니다. 정본 주소는 apex `hyperish.co`이고 `www`는 apex로 리다이렉트합니다.
+- **분석**: 공개할 때는 두지 않습니다.
+- **2026-12-07의 `ThemeColor` 시제품**: 타입 계층만 다시 씁니다.
+
+### hyperish.co의 합격 기준 (제안, 2026-12-08)
+
+- hyperish.co가 serge 앱 하나(웹 전용)로 빌드되고, orbic 없이 정적 호스트에서 서비스됩니다. 페이지는 홈, 제품 페이지 넷(hyve·orbic·serge·opale), Markdown으로 쓴 `/docs` 여러 페이지, 벤치마크·상태 페이지, 검색, 404입니다.
+- 페이지마다 title·description·canonical·Open Graph·JSON-LD·아이콘이 있고, `sitemap.xml`과 `robots.txt`가 있습니다. 이미지는 크기를 적고 lazy로 불러옵니다.
+- 문서와 내용 페이지는 JS 없는 정적 HTML입니다. wasm은 상호작용이 있는 페이지(검색)에서만 받습니다. 페이지를 더해도 wasm 바이트는 같고, 그 크기(brotli)에는 CI 예산을 둡니다.
+- OS의 라이트·다크를 CSS만으로 따르고 처음 그릴 때 깜빡이지 않습니다. 375px 폭에서 가로 스크롤이 없습니다.
+- Chrome·Firefox·Safari(데스크톱)와 iOS Safari에서 확인합니다. 로컬 export 서버나 공개 뒤의 실제 도메인에서 Lighthouse SEO 100, 접근성 95 이상, CLS 0.1 미만이고, axe의 serious·critical 위반이 0입니다.
+- 정직성 검사가 빌드에 들어갑니다. 숫자는 버전·날짜·기기와 함께만 나옵니다. "production-ready", "faster than bun", "120fps", "Swagger UI" 같은 문구가 export한 페이지의 본문·meta·JSON-LD 어디에든 나오면 빌드가 실패합니다.
+- 새 위젯은 웹과 SSR에서 완전하고, 네이티브에서는 1단계(그려지고 AccessKit 역할이 있음)까지 됩니다. 같은 `ui!` 트리가 모든 타깃에서 돈다는 단일 UI 문법 원칙(`02-architecture.md` §2 "단일 반응성 및 UI 문법") 때문이고, 예외는 `Prose` 하나입니다(`04-open-questions.md`). 완전한 네이티브 구현은 채팅·모바일 앱 때 합니다.
+
+### 코드를 읽다 찾은 결함 (2026-12-08, 고칠 단계는 제안)
+
+serge 41dea66과 hyve 80d696f의 코드를 읽어 찾은 것이고, 브라우저나 기기에서 재현하지는 않았습니다(**미검증**). 사이트와 상관없이 고칩니다.
+
+1. 하이드레이션 뒤 `Link`가 Ctrl·Meta·Shift가 없는 왼쪽 클릭을 모두 막고 라우터로 보냅니다(Alt는 보지 않음). 그래서 외부 링크(`https://…`)와 `#anchor`가 깨지고, Alt(macOS의 Option)+클릭으로 링크 대상을 내려받는 동작도 라우터로 갑니다(`crates/serge-web-dom/src/lib.rs:812-824`). M1에서 고칩니다.
+2. 고정 경로로 참조하는 파일(`robots.txt`, 아이콘, 이미지)이 dev에서는 나오지만 release 번들에는 실리지 않습니다. HTML이 아닌 원본 파일을 release가 아닐 때만 그대로 쓰기 때문입니다(`crates/serge-web-dev/src/production.rs:426, 465-470`). M1에서 `public/`의 파일을 release 출력에 싣고, 정적 export는 그 주소로 냅니다(`03-adapters-and-pipeline.md` §3.5). orbic `SergeHost`는 번들 v1 매니페스트에 그 파일의 목록이 없어 아직 서빙하지 않으므로, orbic이 서빙하는 앱(hyve 풀스택 템플릿 등)에는 그 뒤에도 남습니다.
+3. 모든 SSG 페이지가 셸 하나의 `<title>`을 나눠 씁니다(`crates/serge-web-dev/src/production.rs:296-321`). 앱이 `web/index.html`을 두지 않으면 그 제목은 패키지 이름이고(`crates/serge-web-dev/src/bundle.rs:34, 146-152`), 하이드레이션 뒤에는 `app.title`(기본값 `"serge"`)이 덮습니다(`crates/serge-web-dom/src/lib.rs:254`, `crates/serge-router/src/lib.rs:189`). M1의 head API가 맡습니다.
+4. `hyve new`로 만든 웹 전용 앱은 경로를 내보낼 실행 파일(exporter)이 없어 SSG가 전혀 안 되고, `/` 하나를 브라우저에서 그립니다(hyve `apps/hyve-cli/templates/serge-app/Cargo.toml.tmpl:32-35`). M1에서 고칩니다.
+5. 클라이언트 라우터는 모르는 경로를 "No screen for {path}"로 그립니다. 그래서 정적 404 페이지가 하이드레이션 뒤 사라집니다(`crates/serge-router/src/lib.rs:562-565`). M1에서 고칩니다.
+6. 네이티브에서 터치로 끌어도 스크롤되지 않습니다. 터치 이동은 포인터 이동으로만 가고, 스크롤은 마우스 휠만 합니다(`crates/serge-platform-desktop/src/lib.rs:644-646`, 휠은 `:659-664`). 모바일 앱 기준에 걸리므로 모바일 단계의 첫 일로 둡니다.
+
+### 단계 (제안, 2026-12-08)
+
+각 단계는 미리보기(`*.pages.dev`, noindex)에 올릴 수 있는 결과로 끝납니다. 크기 표기는 S가 하루 이내, M이 1~3일, L이 3일 넘게 걸리는 일입니다. 사이트의 영어 글은 M1부터 사이트 저장소 `hyperish/website`에서 따로 씁니다.
+
+| 단계 | 할 일 | 결과 |
+|---|---|---|
+| M0 문서 먼저 (S) | 스펙을 목표 설계에 맞게 먼저 고침(이 절 포함, 모두 제안으로 표시). 2026-12-07 `ThemeColor` 시제품은 병합하지 않는 로컬 브랜치로 보존(타입 계층은 M2에서 가져옴) | 코드보다 앞선 스펙 |
+| M1 정적 사이트 (약 2주, M2와 병행) | Cloudflare Pages가 `docs.html`과 `docs/`가 함께 있는 경로에 어떻게 답하는지 fixture로 확인. `hyperish/website` 저장소와 미리보기 배포. Link 고침(외부·`mailto:`·`#anchor`는 브라우저에, 클라이언트가 그리지 않는 경로는 브라우저 이동, 네이티브는 http(s)를 OS 브라우저로). 라우트별 전달 방식(`static`·`hydrate`·`csr`)과 코드 안의 라우트 나열(Cargo 목록은 덮어쓰기로 남김). export 프로토콜 v2. 웹 전용 앱의 exporter와 기본 켜짐 `native` 피처 분리. `public/` 루트 파일을 release에 실음. not-found 라우트와 `404.html`. 페이지별 head/meta API. 정적 export 어댑터(라우트마다 HTML, `assets/`, `public/`의 파일, `404.html`, `sitemap.xml`, `robots.txt`, `_headers`, `_redirects`. 폴더의 자리도 여기서 정함). hyve 연동: `[package.metadata.serge] site = { origin = "https://hyperish.co" }`가 있으면 `hyve build`가 정적 폴더를 내고 `wrangler pages deploy <폴더>` 한 줄을 알림(hyve `docs/01-dx-and-dsl.md`의 "정적 사이트") | 스타일은 그대로인 채, 페이지마다 제목·메타가 맞고 sitemap·robots·404·리다이렉트가 있는 다중 페이지 사이트 |
+| M2 스타일 모델 (약 2.5주, M1과 병행) | web-dom과 SSR이 함께 읽는 위젯 모양 하나(`Kind::shape()`). 테마 색 토큰(`ThemeColor`)과 `ui!` 지원(시제품에서는 타입 계층만 가져오고, 토큰을 구체 색으로 풀고 하이드레이션 때 다시 칠하던 나머지는 `var()` 모델과 맞지 않아 새로 만듦). 테마와 무관한 웹 출력(kind 클래스, `var(--serge-…)`, 투명도는 `color-mix()`, 덮어쓴 속성만 inline)으로 SSR과 CSR이 같은 바이트를 냄. 빌드 때 만들어 head에 링크하는 해시된 `serge.css`(wasm 주입은 대비책으로만). 앱이 정하는 브랜드 팔레트와 대비(AA) 검사. rem 스케일과 문서용 기본 CSS. 레이아웃 IR 보강(wrap, overflow, position 등). 반응형은 내재적 레이아웃만 | JS를 꺼도 모습이 같고, OS 다크를 따르며, 375px에서 가로 스크롤이 없음 |
+| M3 콘텐츠 위젯 (약 2주, M2의 클래스 출력 뒤) | `Heading { level }`, `Text`의 변형, 서식 있는 텍스트, `Image`(alt를 빠뜨리면 컴파일 오류)와 웹 에셋 매크로(스펙의 `asset!`. 이름과 경로 규칙은 `04-open-questions.md` #7에서 M3 전에 정함), `Table`, `Disclosure`, 모든 타깃의 label·role, main·nav 랜드마크와 건너뛰기 링크 | 제목·본문·이미지·표·코드가 있는 문서 페이지가 웹에서 완전하게, 네이티브에서는 1단계(그려지고 AccessKit 역할이 있음)로 그려짐 |
+| M4 문서 파이프라인과 검색 (약 2주, 컴파일러는 M1의 head API 뒤) | 빌드 때만 도는 `serge-content`(Markdown과 TOML front matter를 타입 있는 문서 모델로), 웹·SSR 전용 `Prose` 노드, 정직성·링크 검사, Pagefind 검색(`/search`만 `hydrate`), 정적 OG 이미지, opale 참조 이미지 | 실제 문서가 들어간 사이트가 미리보기에 올라감 |
+| M5 릴리스와 공개 (약 1주) | serge 릴리스를 내고 사이트를 그 버전으로 옮김(깨지는 스타일 API가 들어가 0.1.x 패치로는 낼 수 없고, `v0.2.0`은 패밀리 마일스톤에서 Phase 2를 뜻하므로 버전은 `04-open-questions.md` #6에서 사용자가 정함). `hyve new`의 site 템플릿을 그 릴리스와 함께 냄. CI에서 Chrome·Firefox·Safari를 라이트·다크로 돌리고 axe와 Lighthouse 기준을 적용. iOS Safari 확인. 지원 브라우저 하한을 문서에 적음. 배포 런북. DNS 연결과 `www` 리다이렉트 | hyperish.co 공개 |
+
+크리티컬 패스는 M2 → M3 → M4 → M5로 대략 7~8주입니다. M1과 M2는 중심 크레이트가 달라 나란히 진행하고, 겹치는 곳은 `crates/serge-web-ssr/src/render.rs`입니다. 설계의 세부(라우트별 전달 방식, 정적 export 어댑터, 스타일 모델, `Prose`를 이번 단계에 웹·SSR 전용으로 두는 예외)는 이 계획이 아니라 각 스펙(`00`~`03`)과 결정 기록(`04-open-questions.md`)의 몫입니다.
+
+이 단계에서 하지 않는 것: Dialog/Modal·Select·Tabs·TextArea·ScrollView·VirtualList와 네이티브 텍스트 편집·터치 스크롤·이미지 프리미티브(채팅·대시보드·모바일 앱 때), 웹 폰트·런타임 테마 토글·엄격한 CSP·`md::` 브레이크포인트 변형·srcset, serge로 그리는 OG 카드, 한국어 번역(`/ko/`), RSS.

@@ -12,10 +12,12 @@
    - 컴포넌트, 프로퍼티·시그널 바인딩(`signal()`), 레이아웃, 이벤트 흐름을 하나의 proc macro UI 문법(`ui!`)으로 작성합니다.
    - **타입 안전 라우터(`serge-router`)**: URL 파라미터·쿼리의 `hyve` 모델 자동 파싱, 중첩 레이아웃, 권한 가드(`RequireAuth`), 화면 전환 시 이전 요청 자동 취소(`CancellationToken`) 및 스크롤 복원.
    - **선언적 폼(Form) & 비동기 리소스**: `hyve-validate` 모델을 폼에 직결한 실시간 입력 검증·중복 제출 잠금·드래그앤드롭 파일 업로드, `Suspense`·`ErrorBoundary`·SWR·**낙관적 UI(Optimistic UI)**, 그리고 `orbic` 백엔드 핸들러를 일반 Rust 함수처럼 부르는 **인라인 서버 함수 호출**.
-   - **테마 토큰 · 다국어(i18n) · 에셋(`asset!`)**: 라이트/다크 테마 시그널과 디자인 토큰이 웹(CSS 커스텀 프로퍼티)과 네이티브(GPU 컬러 토큰) 양쪽에서 동일하게 동작합니다.
+   - **테마 토큰 · 다국어(i18n) · 에셋(`asset!`)**: 라이트/다크 테마 시그널과 디자인 토큰이 웹(CSS 커스텀 프로퍼티)과 네이티브 양쪽에서 같은 결과를 냅니다. (제안, 2026-12-08) 2026-11-18에는 네이티브를 'GPU 컬러 토큰'으로 적었으나, 아래 설계에서는 장면을 모을 때 푼 색이 되고, 실행 중 테마 전환(시그널)은 다음 단계로 미룹니다.
+     - **토큰과 테마의 출력 (제안, 2026-12-08)**: 위젯과 `ui!`는 색을 고정 RGBA가 아니라 테마 토큰(`ThemeColor`)으로 적습니다. 웹에서는 토큰이 CSS 커스텀 프로퍼티(`var(--serge-…)`)로, 투명도를 준 토큰은 `color-mix()`로 나가므로, SSR과 DOM이 테마와 상관없이 같은 HTML을 냅니다. 변수 블록(라이트, `prefers-color-scheme: dark`, `[data-theme]`)과 기본 CSS는 빌드 때 해시된 `serge.css`로 만들어 `<head>`에 링크합니다. 그래서 JS가 없어도 스타일이 있고, OS의 라이트·다크를 CSS만으로 따르며, wasm이 실행 때 주입하는 것은 대비책으로만 남습니다. 네이티브에서는 장면을 모을 때(`ScenePrimitive` 수집) 토큰을 현재 테마의 색으로 풀므로, 테마가 바뀌면 다시 그리기만 하면 됩니다. 앱이 테마를 직접 바꾸는 런타임 토글은 이 위에 나중에 더합니다(웹은 `[data-theme]`을 바꿈).
+     - **지금 코드 (41dea66)**: 위 설계는 아직 구현되지 않았습니다. `Color`는 고정 RGBA이고(`crates/serge-style/src/lib.rs:9-19`), 테마 토큰은 색 7개(`Theme`, 같은 파일 380-395)이며 `ui!`에서 쓸 수 없습니다. 웹은 노드마다 테마로 푼 inline 선언을 쓰고(같은 파일 326-374), 테마는 마운트 때 `prefers-color-scheme`으로 한 번 고르며(`crates/serge-web-dom/src/lib.rs:15-16, 75-80, 203`), 변수와 기본 CSS는 wasm이 실행될 때 `<style>`로 주입하므로(같은 파일 42-102) JS가 없으면 기본 CSS도 없습니다. SSG는 늘 라이트 테마로 렌더합니다(`crates/serge/src/lib.rs:272`). 데스크톱은 창을 만들 때 OS 테마를 한 번 고릅니다(`crates/serge-platform-desktop/src/lib.rs:571-574`). 테마 시그널, 다국어, serge의 웹 에셋 매크로는 아직 없습니다(hyve의 `asset!`은 선언 패키지의 파일을 바이트로 넣는 다른 매크로이며, 둘의 관계는 `04-open-questions.md` #7에서 정함).
 2. **Web 타깃 (DOM 표현·출력 + CRA급 데브 서빙 + Ionic형 웹 UI + SEO/SSG)**:
    - 브라우저의 모든 DOM 요소, 이벤트, 스타일, Web API를 `hyve`/`serge`로 표현해 쉽게 구축하고 **실제 DOM(및 웹 번들)으로 출력**합니다.
-   - 컴포넌트 내 `<Title>`, `<Meta>`, OpenGraph 선언 시 SSR/SSG `<head>` 자동 주입 및 랜딩·문서 사이트용 **정적 사이트 생성(SSG)**을 지원합니다.
+   - 컴포넌트 내 `<Title>`, `<Meta>`(`ui!`에서는 `Head { .. }` 노드 하나로 씀, 제안, 2026-12-08, `01-dx-and-dsl.md` §1), OpenGraph 선언 시 SSR/SSG `<head>` 자동 주입 및 랜딩·문서 사이트용 **정적 사이트 생성(SSG)**을 지원합니다. 문서 사이트의 Markdown은 빌드 때만 도는 `serge-content`가 타입 있는 문서 모델로 바꾸고, 앱의 정적 라우트가 그 모델을 그립니다(제안, 2026-12-08, `02-architecture.md` §1·§2).
    - `localStorage`/`IndexedDB`와 동기화되는 **영속 시그널(`persistent_signal`)**, 오프라인 편집 큐, 웹 접근성(ARIA·포커스 트랩), **Ionic 스타일 적응형 웹 UI**, **CRA 수준의 로컬 개발 서버(`serge-web-dev`)**를 내장합니다.
 3. **Native 타깃 (GPU 가속 + 필수 CPU 폴백 · 데스크톱 & iOS/Android 풀 기본기)**:
    - GPUI(Zed)와 `anomalyco/rune`처럼 UI 엘리먼트, 레이아웃, 벡터 경로, 그림자, 글리프 아틀라스, **외부 3D/미디어 GPU 텍스처(`ExternalTexture` 제로카피 합성)**를 GPU로 고속 렌더링하며, **필수 CPU 소프트웨어 폴백 렌더러**와 **네이티브 접근성 트리 브리지(`AccessKit` 계열)**를 제공합니다.
@@ -42,7 +44,7 @@
 ## 3. 책임 경계: 소유하는 것과 소유하지 않는 것 (확정)
 
 - **소유함**:
-  - 공통 뷰 트리·스타일 IR 코어(`serge-core`, `serge-style`), Web 타깃 DOM/SSR/Ionic/로컬 데브 서버(`serge-web-*`), Native 타깃 레이아웃 솔버·GPU/CPU 렌더러·텍스트 셰이핑·데스크톱/iOS/Android 플랫폼 어댑터(`serge-native-*`, `serge-platform-*`), 네이티브 내 옵트인 웹뷰 서피스 어댑터(`serge-adapter-webview`).
+  - 공통 뷰 트리·스타일 IR 코어(`serge-core`, `serge-style`), Web 타깃 DOM/SSR/Ionic/로컬 데브 서버(`serge-web-*`), 웹 빌드 출력(`orbic`이 읽는 번들 `serge-bundle.json`, 그리고 일반 정적 호스트용 정적 export 폴더. export는 제안, 2026-12-08), 빌드 때만 도는 콘텐츠 컴파일러(`serge-content`, 제안, 2026-12-08), Native 타깃 레이아웃 솔버·GPU/CPU 렌더러·텍스트 셰이핑·데스크톱/iOS/Android 플랫폼 어댑터(`serge-native-*`, `serge-platform-*`), 네이티브 내 옵트인 웹뷰 서피스 어댑터(`serge-adapter-webview`).
 - **소유하지 않음**:
-  - **프로덕션 웹/SSR 서빙**: [`orbic`](https://github.com/hyperish/orbic)의 역할입니다(`orbic-adapter-serge`).
+  - **프로덕션 웹/SSR 서빙**: 서버가 있는 앱은 [`orbic`](https://github.com/hyperish/orbic)이 서빙합니다(`orbic-adapter-serge`의 `SergeHost`). 서버 없이 공개 라우트만 있는 앱(예: hyperish.co)은 `serge-web-dev`의 정적 export 어댑터가 만든 파일 폴더를 일반 정적 호스트(Cloudflare Pages 등)가 서빙합니다(제안, 2026-12-08). 어느 쪽이든 `serge`는 빌드 출력만 만들고 서빙하지 않습니다. 정적 export 어댑터는 아직 없어서, 지금 여러 페이지를 SSG로 낸 번들은 `SergeHost`만 서빙할 수 있습니다(`02-architecture.md` §2).
   - 범용 상태성·직렬화·파서·API 규격 정의 및 올인원 CLI(`hyve` 소관).
