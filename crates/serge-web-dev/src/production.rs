@@ -357,6 +357,8 @@ const FILE_MODE: u32 = 0o644;
 fn atomic_file(path: &Path, data: &[u8]) -> Result<(), Error> {
     let dir = path.parent().unwrap();
     fs::create_dir_all(dir).map_err(failed)?;
+    // Only Unix sets a mode; elsewhere the builder is used as it is.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut tmp = tempfile::Builder::new();
     #[cfg(unix)]
     {
