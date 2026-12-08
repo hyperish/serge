@@ -152,31 +152,59 @@ The first release without a prerelease suffix.
 
 ### Added
 
+- iOS and Android targets, drawn by the native renderer without a WebView.
+  `serge::android::launch` starts an app from an Android NativeActivity, and
+  `serge::ios::run_windows` opens its windows on iOS. On Android, controls are
+  laid out inside the system bars, the camera cutout and the keyboard.
+  ([#2](https://github.com/hyperish/serge/pull/2))
+- Platform services behind the `native-system` feature, in `serge::sys` and
+  `serge::hw`: clipboard, file panels and dialogs on the desktop; a credential
+  store; notifications and haptics on iOS, Android and macOS; sensors and
+  stylus input on iOS and Android; the camera (`native-camera` on Apple
+  platforms) and the microphone; Secure Enclave keys and biometrics on Apple
+  platforms. Bluetooth LE (`bluetooth`) and MIDI (`midi`) have features of
+  their own, and `desktop-system` adds menus, status items, global hotkeys and
+  task progress on the desktop.
+  ([#2](https://github.com/hyperish/serge/pull/2))
+- iOS and Android widgets. `#[serge::ios::widget]` generates a WidgetKit
+  timeline widget and its App Intent, `#[serge::ios::live_activity]` a Live
+  Activity, `#[serge::android::widget]` a Jetpack Glance widget and
+  `#[serge::android::ongoing_notification]` an ongoing system notification.
+  `hyve-serge build` writes their Swift and Kotlin sources for the files an
+  app lists in `[package.metadata.serge] widgets`, and
+  `hyve-serge widgets -p <package>` writes only those sources.
+  ([#2](https://github.com/hyperish/serge/pull/2),
+  [d97433b](https://github.com/hyperish/serge/commit/d97433b))
+- The production web build. `hyve-serge build` writes content-hashed assets,
+  the build's pages and a `serge-bundle.json` manifest, and replaces the
+  manifest only once the new build is verified. Public routes listed in `ssg`
+  are prerendered to HTML at build time and adopted by the browser; listing a
+  protected route there fails the build. Routes listed in `ssr` are rendered
+  per request by orbic through the app's `SergeSsrHandler` (`serge-web-ssr`).
+  Both lists need the binary named in `export`.
+  ([#2](https://github.com/hyperish/serge/pull/2))
+- `hyve-serge dev --native` rebuilds the app and restarts its window when a
+  source changes, and values held in `serge::dev_signal` survive the restart.
+  On macOS arm64, with `native_hotpatch = true` under `[serge]` in
+  `hyve.toml` and dx 0.7.10 installed, it patches changed render code into
+  the running window instead. ([#2](https://github.com/hyperish/serge/pull/2))
+- Opt-in features: `webview` (local WebView slots with a validated state and
+  event bridge), `ionic` (adaptive web navigation, focus-managed sheets and
+  touch interactions) and `realtime` (authenticated room streams on desktop
+  and web). ([#2](https://github.com/hyperish/serge/pull/2))
 - Six crates: `serge-adapter-webview`, `serge-native-hotpatch`,
   `serge-native-sys`, `serge-web-ionic`, `serge-web-ssr` and
   `serge-widget-codegen`. With `serge-cli`, 21 packages are published.
-- The web and native rendering paths, platform services, widget generation
-  and the playground backend are integrated on the default branch.
-  ([#2](https://github.com/hyperish/serge/pull/2))
-- `hyve-serge widgets -p <package>` writes the platform sources for the
-  widgets an app lists in `[package.metadata.serge] widgets`.
-  ([d97433b](https://github.com/hyperish/serge/commit/d97433b))
 
 ### Changed
 
 - **Breaking:** `hyve-serge preview` is renamed `hyve-serge dev`.
   ([d97433b](https://github.com/hyperish/serge/commit/d97433b))
 
-### Fixed
-
-- Android: controls are laid out inside the system bars, the camera cutout and
-  the keyboard insets. On a Pixel 6 the first navigation link had been covered
-  by the status bar. ([#2](https://github.com/hyperish/serge/pull/2))
-
 ## [0.1.0-alpha.1] - 2026-11-25
 
-This entry covers the prereleases 0.1.0-alpha.0 (the first prerelease, 15
-packages on crates.io) and 0.1.0-alpha.1, both published on 2026-11-25.
+This entry covers the prereleases 0.1.0-alpha.0 (the first 0.1.0 prerelease,
+15 packages on crates.io) and 0.1.0-alpha.1, both published on 2026-11-25.
 
 ### Added
 
