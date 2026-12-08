@@ -32,7 +32,7 @@ pub fn CounterCard() -> Element {
 | 기존 UI 스택의 한계 | `serge`의 해답 |
 |---|---|
 | **Electron / Tauri**: 데스크톱·모바일 앱인데 결국 무거운 OS WebView에 갇혀 메모리와 렌더링 한계가 명확함 | **WebView 없는 순수 GPU 네이티브 + 필수 CPU 폴백**: 네이티브(Desktop·iOS·Android)는 GPUI/Rune식 GPU 배칭(+CPU 폴백)으로 직접 그리고, 웹뷰가 꼭 필요한 경우에만 옵트인 어댑터로 격리 |
-| **Flutter**: 웹에서도 DOM 대신 캔버스 통째로 그려 웹 표준·SEO·번들 크기에서 불리함 | **웹에서는 진짜 DOM, 네이티브에서는 진짜 GPU**: 하나의 UI 문법을 쓰되 웹 타깃은 Leptos식 세밀한 실제 DOM으로(`ssg`로 지정한 공개 라우트는 빌드할 때 HTML로 미리 렌더링), 네이티브 타깃은 GPU/CPU 프리미티브로 출력 |
+| **Flutter**: 웹에서도 DOM 대신 캔버스 통째로 그려 웹 표준·SEO·번들 크기에서 불리함 | **웹에서는 진짜 DOM, 네이티브에서는 진짜 GPU**: 하나의 UI 문법을 쓰되 웹 타깃은 Leptos식 세밀한 실제 DOM으로(`ssg`로 지정한 공개 라우트는 빌드할 때 HTML로 미리 렌더링하고, `ssr`로 지정한 라우트는 앱이 구현한 `SergeSsrHandler`로 orbic이 요청마다 렌더링), 네이티브 타깃은 GPU/CPU 프리미티브로 출력 |
 | **구조를 강제하는 프레임워크**: UI 조각 외에 상태·라우팅·권한 가드가 흩어지거나 아키텍처 확장이 막힘 | **조립은 체이닝(`feature()`), 뷰는 proc macro DSL(`ui!`)**: 기능·라우트·가드 조립은 `orbic::component()`와 대칭되는 Rust 체이닝(`serge::feature().provide().wrap().route()`)으로, 화면 마크업은 proc macro DSL(`ui!`)로 역할을 명확히 분리하고 저수준 `PaintCtx` 탈출구를 개방 |
 
 ## 써 보기 (1차 프로토타입, 2026-11-25)

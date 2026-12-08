@@ -21,9 +21,12 @@ No code changes to the published crates since 0.1.4.
 
 ### Changed
 
-- README: a status note says serge is a 0.x preview released together with
-  hyve and orbic. The 120 fps figure, which was never measured, and the claim
-  of SSR on the web target are removed.
+- README: a status note says serge is a 0.x preview whose patch releases
+  have shipped breaking changes, released together with hyve and orbic. The
+  120 fps figure, which was never measured, is removed. The SSR wording for
+  the web target is narrowed to what ships: `ssg` routes are prerendered at
+  build time, and routes listed in `ssr` are rendered per request by orbic
+  through the app's `SergeSsrHandler`.
 - CI only: the iOS simulator job ("iOS system UI, WidgetKit and Shortcuts")
   waits until iOS has indexed the freshly installed app before it drives the
   Shortcuts search and the widget screens. It reruns a scenario once, and only
