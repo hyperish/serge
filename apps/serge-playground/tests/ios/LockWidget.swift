@@ -64,12 +64,16 @@ final class LockWidget: XCTestCase {
             from.press(forDuration: 0.1, thenDragTo: top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.53)))
             widgetApp = visible(surfaces, "label ==[c] %@", "ios-sdk", timeout: 1)
         }
-        if widgetApp == nil && [poster, board].contains(where: { matching($0, "label ==[c] %@", "Add Widgets").firstMatch.exists }) {
-            // The sheet is open. It has come up empty, or with only some of
-            // the apps a passing run lists (Batteries, Calendar, Fitness,
-            // Health, ios-sdk, News). sdk.py restarts the simulator once on
-            // this report.
-            let listed = [poster, board].flatMap { $0.cells.allElementsBoundByIndex.map { $0.label } }.filter { !$0.isEmpty }
+        let sheetOpen = widgetApp == nil && [poster, board].contains(where: { matching($0, "label ==[c] %@", "Add Widgets").firstMatch.exists })
+        // What the open sheet lists; read only when ios-sdk was not found.
+        let listed = sheetOpen ? [poster, board].flatMap { $0.cells.allElementsBoundByIndex.map { $0.label } }.filter { !$0.isEmpty } : []
+        if sheetOpen && !listed.contains(where: { $0.localizedCaseInsensitiveContains("ios-sdk") }) {
+            // The sheet is open without ios-sdk. It has come up empty, or
+            // with only some of the apps a passing run lists (Batteries,
+            // Calendar, Fitness, Health, ios-sdk, News). sdk.py restarts the
+            // simulator once on this report. A sheet that lists ios-sdk where
+            // the test cannot tap it, or a chooser that never opens, fails
+            // without the report.
             print("SERGE-APP-UNLISTED: the Lock Screen widget chooser is open and lists \(listed) but not ios-sdk")
         }
         try XCTUnwrap(widgetApp, dumpUI("Lock Screen widget chooser")).tap()
