@@ -13,8 +13,6 @@ together. Entries that break existing users start with **Breaking:**.
 
 ## [Unreleased]
 
-No code changes to the published crates since 0.1.4.
-
 ### Added
 
 - This changelog, and a security policy in `SECURITY.md`.
@@ -32,6 +30,15 @@ No code changes to the published crates since 0.1.4.
   Shortcuts search and the widget screens. It reruns a scenario once, and only
   when the screen visibly does not list the app.
   ([#25](https://github.com/hyperish/serge/pull/25))
+
+### Fixed
+
+- The production web build (`serge-web-dev`) writes its files (hashed
+  assets, pages, `index.html`, `serge-bundle.json`) with mode 0644, narrowed
+  by the process umask. Through 0.1.4 they kept the temporary file's 0600
+  after the rename, so a static server running as another user could not
+  read them.
+  ([#27](https://github.com/hyperish/serge/pull/27))
 
 ## [0.1.4] - 2026-12-06
 
