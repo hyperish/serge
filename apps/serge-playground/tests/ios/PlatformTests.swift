@@ -148,6 +148,10 @@ final class PlatformTests: XCTestCase {
             galleryItem = matches.allElementsBoundByIndex.first { $0.elementType != .icon && $0.isHittable }
             if galleryItem == nil { Thread.sleep(forTimeInterval: 0.5) }
         } while galleryItem == nil && Date() < listed
+        if galleryItem == nil && board.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "No Results")).firstMatch.exists {
+            // sdk.py restarts the simulator once on this report.
+            print("SERGE-APP-UNLISTED: the Home Screen widget gallery has no results for ios-sdk")
+        }
         XCTAssertNotNil(galleryItem, board.debugDescription)
         if let item = galleryItem { tap(item) }
         let add = board.buttons.matching(NSPredicate(format: "label ENDSWITH[c] %@", "Add Widget")).firstMatch
