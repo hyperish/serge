@@ -2,7 +2,7 @@
 
 하이퍼리쉬(Hyperish) 프레임워크 패밀리의 **웹(DOM) · 네이티브(GPU/CPU) 통합 크로스플랫폼 UI 프레임워크** 레포입니다.
 
-> **상태: 0.x 프리뷰입니다.** API와 CLI는 릴리스 사이에 바뀝니다. `hyve`·`orbic`·`serge`는 한 버전으로 함께 릴리스되고 서로를 그 버전으로 정확히 고정하므로, 올릴 때는 셋을 함께 올립니다. 바뀐 점은 [CHANGELOG.md](CHANGELOG.md)에, 보안 문제 제보 방법은 [SECURITY.md](SECURITY.md)에 있습니다.
+> **상태: 0.x 프리뷰입니다.** API와 CLI는 릴리스마다 바뀔 수 있고, 지금까지는 패치 버전(0.1.x)에서도 호환을 깨는 변경이 있었습니다. `hyve`·`orbic`·`serge`는 한 버전으로 함께 릴리스하고 서로를 정확한 버전(예: `=0.1.4`)으로 고정하므로, 셋을 함께 올립니다. 바뀐 점은 [CHANGELOG.md](CHANGELOG.md)에, 보안 문제를 비공개로 알리는 방법과 지원 버전은 [SECURITY.md](SECURITY.md)에 있습니다.
 
 ```rust
 use hyve::prelude::*;
