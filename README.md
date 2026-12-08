@@ -2,6 +2,8 @@
 
 하이퍼리쉬(Hyperish) 프레임워크 패밀리의 **웹(DOM) · 네이티브(GPU/CPU) 통합 크로스플랫폼 UI 프레임워크** 레포입니다.
 
+> **상태: 0.x 프리뷰입니다.** API와 CLI는 릴리스마다 바뀔 수 있고, 지금까지는 패치 버전(0.1.x)에서도 호환을 깨는 변경이 있었습니다. `hyve`·`orbic`·`serge`는 한 버전으로 함께 릴리스하고 서로를 정확한 버전(예: `=0.1.4`)으로 고정하므로, 셋을 함께 올립니다. 바뀐 점은 [CHANGELOG.md](CHANGELOG.md)에, 보안 문제를 비공개로 알리는 방법과 지원 버전은 [SECURITY.md](SECURITY.md)에 있습니다.
+
 ```rust
 use hyve::prelude::*;
 use serge::prelude::*;
@@ -12,7 +14,7 @@ pub fn CounterCard() -> Element {
 
     // 이 컴포넌트 한 벌이:
     // • Web 타깃에서는 실제 DOM (Leptos식 세밀한 시그널 패칭)으로,
-    // • Desktop / iOS / Android에서는 WebView 없이 120fps GPU (+ 필수 CPU 폴백)로 렌더링됩니다.
+    // • Desktop / iOS / Android에서는 WebView 없이 GPU (+ 필수 CPU 폴백)로 렌더링됩니다.
     ui! {
         Card { padding: 16px, gap: 12px,
             Text { "Count: {count()}" }
@@ -29,8 +31,8 @@ pub fn CounterCard() -> Element {
 
 | 기존 UI 스택의 한계 | `serge`의 해답 |
 |---|---|
-| **Electron / Tauri**: 데스크톱·모바일 앱인데 결국 무거운 OS WebView에 갇혀 메모리와 120fps 렌더링 한계가 명확함 | **WebView 없는 순수 GPU 네이티브 + 필수 CPU 폴백**: 네이티브(Desktop·iOS·Android)는 GPUI/Rune식 GPU 배칭(+CPU 폴백)으로 직접 그리고, 웹뷰가 꼭 필요한 경우에만 옵트인 어댑터로 격리 |
-| **Flutter**: 웹에서도 DOM 대신 캔버스 통째로 그려 웹 표준·SEO·번들 크기에서 불리함 | **웹에서는 진짜 DOM, 네이티브에서는 진짜 GPU**: 하나의 UI 문법을 쓰되 웹 타깃은 Leptos식 세밀한 실제 DOM/SSR로, 네이티브 타깃은 GPU/CPU 프리미티브로 출력 |
+| **Electron / Tauri**: 데스크톱·모바일 앱인데 결국 무거운 OS WebView에 갇혀 메모리와 렌더링 한계가 명확함 | **WebView 없는 순수 GPU 네이티브 + 필수 CPU 폴백**: 네이티브(Desktop·iOS·Android)는 GPUI/Rune식 GPU 배칭(+CPU 폴백)으로 직접 그리고, 웹뷰가 꼭 필요한 경우에만 옵트인 어댑터로 격리 |
+| **Flutter**: 웹에서도 DOM 대신 캔버스 통째로 그려 웹 표준·SEO·번들 크기에서 불리함 | **웹에서는 진짜 DOM, 네이티브에서는 진짜 GPU**: 하나의 UI 문법을 쓰되 웹 타깃은 Leptos식 세밀한 실제 DOM으로(`ssg`로 지정한 공개 라우트는 빌드할 때 HTML로 미리 렌더링하고, `ssr`로 지정한 라우트는 앱이 구현한 `SergeSsrHandler`로 orbic이 요청마다 렌더링), 네이티브 타깃은 GPU/CPU 프리미티브로 출력 |
 | **구조를 강제하는 프레임워크**: UI 조각 외에 상태·라우팅·권한 가드가 흩어지거나 아키텍처 확장이 막힘 | **조립은 체이닝(`feature()`), 뷰는 proc macro DSL(`ui!`)**: 기능·라우트·가드 조립은 `orbic::component()`와 대칭되는 Rust 체이닝(`serge::feature().provide().wrap().route()`)으로, 화면 마크업은 proc macro DSL(`ui!`)로 역할을 명확히 분리하고 저수준 `PaintCtx` 탈출구를 개방 |
 
 ## 써 보기 (1차 프로토타입, 2026-11-25)
