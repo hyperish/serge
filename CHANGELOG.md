@@ -79,9 +79,9 @@ No code changes to the published crates since 0.1.4.
 - An Android widget `Icon` whose name cannot be a drawable resource name
   (lowercase a-z, 0-9 and `_`, a letter first, not a Java keyword) is a
   compile error at the string literal. Before, the check ran only at
-  `hyve build` and Java keywords passed it. Such code now fails to compile on
-  every target, where before only the Android build failed. Generated Kotlin
-  wraps the name in backticks, so `in` and `object` compile.
+  `hyve build`, its error pointed at the widget's function rather than the
+  string, and Java keywords passed it. Generated Kotlin wraps the name in
+  backticks, so `in` and `object` compile.
   ([#19](https://github.com/hyperish/serge/pull/19))
 - Every published crate carries the MIT `LICENSE` file. Up to 0.1.2,
   `serge-cli` and most other packages had none.
