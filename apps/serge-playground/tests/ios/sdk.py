@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 RETRY = ["-retry-tests-on-failure", "-test-iterations", "2"]
 # A UI test prints this, then fails, when a system surface it drives (the Home
 # Screen widget gallery, the Lock Screen widget chooser, the Shortcuts action
-# search) is up and lists other things but not the installed app at all.
+# search) is up without the installed app (empty, or listing only other apps).
 UNLISTED = "SERGE-APP-UNLISTED:"
 HOME_WIDGET = "PlatformTests/PlatformTests/testWidgetOnHomeScreen"
 
@@ -114,13 +114,18 @@ def toolkit_lists_intent(udid):
 
 def wait_until(found, what, seconds):
     """Poll `found()` every 3 s until it returns a file or `seconds` pass, and
-    say how long that took. Returns that file, or None after the deadline."""
+    say how long that took. Returns that file, or None after the deadline.
+
+    A timeout is also a warning on the run summary: the files polled are
+    private to iOS, and if a runtime moves them every wait runs out and the
+    race it guards against is back."""
     started = time.monotonic()
     note = 60
     while not (path := found()):
         waited = time.monotonic() - started
         if waited > seconds:
             print(f"{what}: not within {seconds} s; running the test anyway", flush=True)
+            print(f"::warning title=iOS index wait timed out::{what}: not within {seconds} s", flush=True)
             return None
         if waited > note:
             print(f"{what}: still waiting ({waited:.0f} s)", flush=True)
@@ -245,8 +250,18 @@ def rerun_if_unlisted(name, udid, attempt, remedy):
     raise AssertionError(f"{failure} on the second run ({action} first)" + (f"; {unlisted[0]}" if unlisted else ""))
 
 
+def reopen_shortcuts(udid):
+    """The remedy for the Shortcuts action search: close Shortcuts, so the
+    rerun opens it afresh, and wait for its ToolKit index again. Closing it
+    and waiting on the same boot let the rerun of job 145959775795 pass; a
+    restart did not help (job 145951387144). The first attempt has already
+    waited for the index, so this wait usually ends at once."""
+    subprocess.run(["xcrun", "simctl", "terminate", udid, "com.apple.shortcuts"], capture_output=True)
+    wait_for_shortcuts_index(udid, 300)
+
+
 RESTART = ("restart the simulator", restart)
-WAIT = ("wait up to 5 more minutes for Shortcuts' ToolKit index", lambda udid: wait_for_shortcuts_index(udid, 300))
+REOPEN = ("close Shortcuts, wait up to 5 minutes for its ToolKit index to list the intent", reopen_shortcuts)
 
 
 def prepare(root, cli):
@@ -343,7 +358,7 @@ def run_shortcut(root, udid):
         code, unlisted = xcode_test(args, project, root / f"Shortcuts-{n}.xcresult", watch=watch)
         return (None if code == 0 and copied else f"Shortcuts UI exited {code}, clipboard: {value!r}"), unlisted
 
-    rerun_if_unlisted("Shortcuts action search", udid, attempt, WAIT)
+    rerun_if_unlisted("Shortcuts action search", udid, attempt, REOPEN)
 
 
 def verify_lock_screen(root, bundle):
