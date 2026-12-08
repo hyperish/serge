@@ -1,6 +1,6 @@
 # 03. 파이프라인과 호환 어댑터 (serge)
 
-> 타깃별 파이프라인 통합과 아래 v1 호환 계약은 **확정**입니다. 기존 단계별 제안과 구현 기록은 해당 절에 표시합니다. 기준일 2026-11-26
+> 타깃별 파이프라인 통합과 아래 v1 호환 계약은 **확정**입니다. 기존 단계별 제안과 구현 기록은 해당 절에 표시합니다. 기준일 2026-11-26. 2026-12-08의 정적 사이트 설계(§1.1의 스타일 모델·링크 활성화, §3.2~§3.6)는 제안이며, 사용자가 정한 것만 (확정, 2026-12-08)으로 표시합니다.
 
 `serge`는 하나의 공통 반응형 뷰 트리(`serge-core` + `hyve-state`)로부터 **Web(DOM) 렌더링 파이프라인**과 **Native(GPU/CPU) 렌더링 파이프라인** 두 갈래의 실행 경로를 제공합니다.
 
@@ -8,12 +8,28 @@
 
 ### 1.1 Web 타깃 파이프라인 (Leptos 레퍼런스)
 1. **컴파일 타임 정적 분리 (`serge-macros`)**: 정적 HTML 골격 문자열과 동적 바인딩 지점(시그널, 이벤트, 슬롯)을 분리합니다.
-   - **구현 (제안, 2026-11-25)**: 매크로는 HTML 문자열 대신 위젯 노드마다 그 자리를 뜻하는 `static`(`Site`, 같은 `ui!` 안에서 감싼 위젯의 자리를 부모로 가짐)과, 값마다 소스 리터럴인지(`Prop::Const`)를 방출합니다. 골격 HTML은 스타일이 런타임 테마로 정해지므로 웹 타깃이 그 자리의 첫 마운트 때 만들어 캐시합니다.
+   - **구현 (제안, 2026-11-25)**: 매크로는 HTML 문자열 대신 위젯 노드마다 그 자리를 뜻하는 `static`(`Site`, 같은 `ui!` 안에서 감싼 위젯의 자리를 부모로 가짐)과, 값마다 소스 리터럴인지(`Prop::Const`)를 방출합니다. 골격 HTML은 스타일이 런타임 테마로 정해지므로 웹 타깃이 그 자리의 첫 마운트 때 만들어 캐시합니다(41dea66 기준 `crates/serge-web-dom/src/lib.rs:572-579`). 아래 스타일 모델(제안, 2026-12-08)에서는 이 이유가 없어집니다.
+   - <a id="style-model"></a>**스타일 모델과 골격 (제안, 2026-12-08)**: 테마 색은 토큰(`ThemeColor`)이고, 웹에서는 `var(--serge-…)`로, 투명도를 준 토큰은 `color-mix()`로 나갑니다(토큰은 `00-overview.md` §1). 위젯의 기본 스타일은 kind 클래스(`Kind::html()`의 `serge-text`·`serge-button` 등)의 규칙으로 나가고, inline `style`에는 앱이 덮어쓴 속성만 씁니다.
+     - 변수 블록(라이트, `prefers-color-scheme: dark`, `[data-theme]`)과 기본 CSS·kind 클래스 규칙은 빌드 때 해시된 `serge.css`(`/assets/<sha256>/serge.css`)로 만들어 모든 페이지의 `<head>`에 링크합니다. wasm이 마운트 때 `<style>`을 주입하는 것은 링크가 없을 때의 대비책으로만 남깁니다.
+     - 그래서 SSR과 CSR은 테마와 상관없이 같은 바이트를 내고, 하이드레이션은 `style`을 다시 쓰지 않습니다. JS가 없어도 스타일이 있고, OS의 라이트·다크를 CSS만으로 따릅니다.
+     - 템플릿에 굽는 스타일도 소스 리터럴로 덮어쓴 속성의 inline뿐이라 테마와 무관해집니다. 곧 이 절 1번이 처음 적은 대로 골격 HTML을 컴파일 때 만들 수 있게 됩니다. 다만 매크로가 골격을 내도록 바꾸는 일은 이번 계획([`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site))에 넣지 않았고, 그때까지는 첫 마운트 때 만드는 지금 방식을 씁니다.
+     - 네이티브는 장면을 모을 때(§1.2의 3번) 토큰을 현재 테마의 색으로 풀므로, 테마가 바뀌면 다시 그리기만 하면 됩니다.
+     - 2026-12-07의 `ThemeColor` 시제품에서는 타입 계층만 가져옵니다(확정, 2026-12-08). 그 시제품이 토큰을 구체 색으로 풀고 하이드레이션 때 다시 칠하던 방식은 쓰지 않습니다.
+   - **지금 코드 (41dea66)**: 위 모델은 아직 구현되지 않았습니다. `Style::to_css`가 노드마다 테마로 푼 선언을 모두 씁니다(무조건 16개, `min-width`·`max-width`는 조건부. `crates/serge-style/src/lib.rs:326-374`). 색은 `rgba(…)` 고정값이고, `--serge-*` 변수는 wasm이 주입하는 기본 CSS의 규칙만 읽습니다(`crates/serge-web-dom/src/lib.rs:42-102`). 그 주입은 마운트 때 한 번이며(같은 파일 203-204), `#serge-style`이 이미 있으면 건너뜁니다(같은 파일 85). SSG는 늘 라이트 테마로 렌더하고(`crates/serge/src/lib.rs:272`), 하이드레이션은 받아들인 노드의 `style`을 클라이언트의 테마로 다시 씁니다(`crates/serge-web-dom/src/lib.rs:639, 697-706`).
 2. **클라이언트 DOM 마운트 및 수술적 패칭 (`serge-web-dom`)**: 최초 마운트 시 `<template>` 노드를 `cloneNode(true)`로 복제하고, 시그널 변경 시 가상 DOM 전체 비교 없이 해당 DOM 텍스트·속성만 즉시 갱신합니다.
-   - **Phase 1 프로토타입 (2026-11-25)**: 동적 프로퍼티마다 효과 하나로 그 텍스트·속성만 갱신하고, `if` 영역과 키 있는 `for` 목록은 주석 마커 사이에서 갱신합니다(값이 같은 항목은 DOM 노드를 옮김). 스타일은 `serge-style`이 낸 인라인 선언과 테마 CSS 변수입니다.
+   - **Phase 1 프로토타입 (2026-11-25)**: 동적 프로퍼티마다 효과 하나로 그 텍스트·속성만 갱신하고, `if` 영역과 키 있는 `for` 목록은 주석 마커 사이에서 갱신합니다(값이 같은 항목은 DOM 노드를 옮김). 스타일은 `serge-style`이 낸 인라인 선언과 테마 CSS 변수입니다. 이 스타일 출력은 위 [스타일 모델](#style-model)(제안, 2026-12-08)로 바뀝니다.
    - **템플릿 복제 (제안, 2026-11-25)**: `ui!`에 적힌 위젯은 자리마다 템플릿 하나를 둡니다. 템플릿은 그 자리에서 처음 만든 위젯으로 만든 분리된 원본 노드로, 소스 리터럴인 스타일·속성·`web::` 속성을 굽고, 같은 `ui!` 안에 바로 적힌 자식 위젯을 중첩해 담고, 그 밖의 자식(`if`·`for`·`{expr}`·컴포넌트) 자리에는 빈 주석을 둡니다. 이후 그 자리의 위젯은 원본을 `cloneNode(true)`로 복제한 뒤 구워지지 않은 프로퍼티·핸들러·자식만 채웁니다. 입력의 값과 체크 상태처럼 HTML 속성이 아니라 살아 있는 프로퍼티인 값은 굽지 않습니다. 코드로 만든 위젯(자리 없음)은 DOM 호출로 만듭니다. `for` 목록 항목은 항목 수와 상관없이 원소 생성 없이 복제됩니다(100행 목록: 원소 생성 6번, 복제 101번, `crates/serge/tests/web.rs`).
 3. **스트리밍 SSR & Hydration (`serge-web-ssr`)**: `orbic` 백엔드와 결합 시 비동기 리소스가 준비되는 대로 HTML 청크와 직렬화된 상태(`hyve-serde`)를 스트리밍하고 클라이언트에서 이벤트·시그널만 복원합니다.
-   - <a id="link-href"></a>**링크 대상 (제안, 2026-12-02)**: `Link`의 `to`는 앱 라우트입니다. 웹 타깃에서 서버 HTML과 DOM은 같은 함수 `serge_core::link_href`로 `<a>`의 `href`를 정하므로, 하이드레이션 전후의 값이 같습니다. 스킴은 브라우저와 같게 [WHATWG URL 파서](https://url.spec.whatwg.org/#concept-basic-url-parser)대로 읽습니다. 앞뒤의 C0 제어 문자와 공백(U+0000~U+0020)을 떼고 탭·LF·CR(U+0009·U+000A·U+000D)을 모두 지운 뒤, ASCII 영문자로 시작해 영숫자·`+`·`-`·`.`만 이어지다 `:`를 만나면 그 앞이 스킴입니다(대소문자 무시). 스킴이 없는 값(`notes/1`, `about`, `/projects/7?tab=a`, `?tab=a`, `#top`)과 `http`·`https`·`mailto`·`tel` 스킴만 `href`가 되고, 정리한 그 값이 그대로 나갑니다. 그 밖의 스킴(`javascript:`·`data:`·`vbscript:`·`blob:`·`file:` 등)은 `href` 없이 그리며 DOM은 있던 `href`를 지웁니다. 그 링크는 활성화해도 아무 주소도 열지 않고, 값이 데이터에서 올 수 있으므로 오류나 패닉은 내지 않습니다. 거부 목록이 아니라 허용 목록인 이유는, 하이드레이션 전의 클릭처럼 앱이 가로채지 못하는 활성화에서는 브라우저가 `href`를 그대로 따르고, 모르는 스킴은 운영체제에 등록된 프로토콜 처리기를 띄울 수 있어 이름을 나열해서는 닫히지 않기 때문입니다. 브라우저처럼 `a:b`나 `localhost:3000/x`도 스킴이 있는 값이므로, 상대 경로로 쓰려면 `./a:b`처럼 적습니다. 수정키 없는 클릭은 하이드레이션 뒤 라우터가 처리하므로, 외부 주소로의 이동은 이 계약 밖입니다. 네이티브 타깃은 `to`를 라우터와 접근성 트리의 링크 URL(AccessKit `set_url`)에 그대로 넘기며 이 판정을 쓰지 않습니다.
+   - <a id="link-href"></a>**링크 대상 (제안, 2026-12-02)**: `Link`의 `to`는 앱 라우트입니다. 웹 타깃에서 서버 HTML과 DOM은 같은 함수 `serge_core::link_href`로 `<a>`의 `href`를 정하므로, 하이드레이션 전후의 값이 같습니다. 스킴은 브라우저와 같게 [WHATWG URL 파서](https://url.spec.whatwg.org/#concept-basic-url-parser)대로 읽습니다. 앞뒤의 C0 제어 문자와 공백(U+0000~U+0020)을 떼고 탭·LF·CR(U+0009·U+000A·U+000D)을 모두 지운 뒤, ASCII 영문자로 시작해 영숫자·`+`·`-`·`.`만 이어지다 `:`를 만나면 그 앞이 스킴입니다(대소문자 무시). 스킴이 없는 값(`notes/1`, `about`, `/projects/7?tab=a`, `?tab=a`, `#top`)과 `http`·`https`·`mailto`·`tel` 스킴만 `href`가 되고, 정리한 그 값이 그대로 나갑니다. 그 밖의 스킴(`javascript:`·`data:`·`vbscript:`·`blob:`·`file:` 등)은 `href` 없이 그리며 DOM은 있던 `href`를 지웁니다. 그 링크는 활성화해도 아무 주소도 열지 않고, 값이 데이터에서 올 수 있으므로 오류나 패닉은 내지 않습니다. 거부 목록이 아니라 허용 목록인 이유는, 하이드레이션 전의 클릭처럼 앱이 가로채지 못하는 활성화에서는 브라우저가 `href`를 그대로 따르고, 모르는 스킴은 운영체제에 등록된 프로토콜 처리기를 띄울 수 있어 이름을 나열해서는 닫히지 않기 때문입니다. 브라우저처럼 `a:b`나 `localhost:3000/x`도 스킴이 있는 값이므로, 상대 경로로 쓰려면 `./a:b`처럼 적습니다. 하이드레이션 뒤 어느 클릭을 라우터가 처리하는지는 아래 링크 활성화(제안, 2026-12-08)가 정합니다(2026-12-02에는 "수정키 없는 클릭은 하이드레이션 뒤 라우터가 처리하므로, 외부 주소로의 이동은 이 계약 밖"으로 두었음). 네이티브 타깃은 `to`를 접근성 트리의 링크 URL(AccessKit `set_url`)에 그대로 넘기며 이 `href` 판정을 쓰지 않습니다. `to`를 라우터로 보낼지는 아래 링크 활성화가 정합니다(2026-12-02에는 `to`를 "라우터와 접근성 트리의 링크 URL"에 넘긴다고 두었음).
+   - <a id="link-activation"></a>**링크 활성화 (제안, 2026-12-08)**: 하이드레이션 뒤 DOM은 아래를 모두 만족하는 클릭만 기본 동작을 막고 라우터로 보냅니다.
+     - 수정키(Ctrl·Meta·Shift)가 없는 왼쪽 버튼 클릭이고, 링크에 `target`이나 `download`가 없습니다.
+     - `href`가 `#`를 담지 않습니다. 라우터는 주소의 조각(`#…`)을 읽지 않으므로, 조각이 있는 주소는 브라우저가 이동합니다.
+     - `href`가 문서와 같은 출처의 경로이고, 클라이언트 라우터가 그 경로를 그립니다. 곧 `static`이 아닌 라우트(`hydrate`·`csr`, Cargo `ssr` 목록의 패턴)에 맞습니다([§3.2](#route-delivery)). 파라미터가 있는 `hydrate` 패턴은 나열한 경로만 여기에 듭니다. 나열 밖의 경로는 정적 페이지가 없어 not-found이므로, 브라우저가 불러 서버의 404를 받게 합니다. not-found 라우트로 그리게 되는 경로는 여기에 들지 않습니다.
+
+     그 밖의 클릭은 막지 않아 브라우저가 처리합니다. 외부 주소(`https://…`), `mailto:`·`tel:`, 같은 문서의 `#anchor`는 브라우저에 맡깁니다. 클라이언트가 그리지 않는 같은 출처의 경로(`static` 라우트, 없는 경로)는 브라우저가 문서를 새로 불러 이동합니다. 코드에서 부른 이동(`navigate`)도 클라이언트가 그리지 않는 경로면 같은 브라우저 이동을 합니다. 하이드레이션 전의 클릭은 지금처럼 브라우저가 `href`를 따르므로, 클라이언트가 그리지 않는 링크는 하이드레이션 전후의 결과가 같습니다.
+
+     네이티브에서는 `to`가 `http`·`https` 주소면 OS의 기본 브라우저로 열고, 앱 경로면 라우터로 보냅니다. `mailto:`·`tel:`을 OS 처리기로 넘기는 것은 이번 단계에 넣지 않습니다.
+   - **지금 코드 (41dea66)**: 웹은 `href`가 있는 링크의 수정키 없는 왼쪽 클릭을 모두 막고 `serge_core::navigate`로 보냅니다(`crates/serge-web-dom/src/lib.rs:812-824`). 그래서 하이드레이션 뒤에는 외부 주소와 `#anchor`도 라우터로 가고, 맞는 라우트가 없어 `No screen for …`이 그려집니다(`crates/serge-router/src/lib.rs:502-507, 562-565`). 라우터는 주소에서 `?`만 떼고 `#`는 떼지 않으며(같은 파일 531), 브라우저 주소를 읽을 때는 `#` 뒤를 버립니다(`crates/serge-web-dom/src/lib.rs:276-281`). 네이티브는 모든 `to`를 라우터로 보냅니다(`crates/serge-native/src/lib.rs:426-430`).
 
 ### 1.2 Native 타깃 파이프라인 (GPUI & `anomalyco/rune` 레퍼런스)
 1. **반응형 더티 마킹 (`hyve-state` 연동)**: 터치·마우스·키보드 입력이나 상태 변경 시 해당 시그널을 구독하는 네이티브 뷰 서브트리만 더티(dirty)로 표시됩니다.
@@ -60,13 +76,13 @@ Metal 인수는 두 생산자 패스를 같은 인코더에 기록하고 클립,
 | 분류 | 크레이트 / 접점 | 역할 및 준수 계약 |
 |---|---|---|
 | **Web DOM & 적응형 UI** | `serge-web-dom`, `serge-web-ionic` | 모든 DOM/Web API 표현·출력 및 Ionic 레퍼런스 기반 모바일·데스크톱 적응형 웹 컴포넌트 |
-| **Web 로컬 데브 서버** | `serge-web-dev` (`hyve dev`) | 최소 **CRA(Create React App) 수준**의 내장 데브 서버·WASM 번들링·상태 보존 HMR |
+| **Web 로컬 데브 서버** | `serge-web-dev` (`hyve dev`) | 최소 **CRA(Create React App) 수준**의 내장 데브 서버·WASM 번들링·상태 보존 HMR. 프로덕션 출력으로 `orbic`이 읽는 번들(§3)과, 일반 정적 호스트용 정적 export 폴더(§3.6, 제안, 2026-12-08)를 만듦 |
 | **Native 데스크톱 어댑터** | `serge-platform-desktop` | macOS/Windows/Linux 멀티 윈도우·네이티브 메뉴바/MenuBarExtra·트레이·단축키·VSync·IME·독/작업표시줄 진행률 연동 |
 | **Native iOS / Android 어댑터** | `serge-platform-ios`, `serge-platform-android` | `CADisplayLink`/`Choreographer` 프레임 동기화, Safe Area·키보드 회피, Android PiP·폴더블 힌지(Posture) 연동. **iOS Dynamic Island/WidgetKit(`#[ios::live_activity]`) 및 Android 위젯/Ongoing Notification**은 OS 제약상 커스텀 GPU 렌더링 대신 `hyve build` 시점의 정적 `ui!` 서브셋 → SwiftUI/Glance 코드젠 브리지로 동작 |
 | **Native HW · SW · Alert SDK** | `serge-native-sys` | `serge::hw`(센서 링 버퍼/시그널, 카메라 `ExternalTexture` 제로카피, 마이크 링 버퍼, 생체인증, 펜슬/햅틱, BLE) 및 `serge::sys`(OS 네이티브 Alert/ActionSheet/권한 팝업, 파일 피커, Keychain, 공유 시트, 백그라운드 태스크, `AccessKit` 접근성) |
 | **3-Tier 통신 어댑터** | `serge-adapter-client` | ① **Tier 1 인프로세스**(`Signal<T>` + Lock-Free `SharedRingBuf`), ② **Tier 2 로컬 IPC**(OS `shm`/`mmap` Shared Ring Buffer — `#[repr(C)]` POD·찢어짐 방지 스냅샷·App Group 샌드박스 준수 + Unix Socket/Named Pipe `hyve-serde` 바이너리 RPC), ③ **Tier 3 원격 서버**(Dual-Rail: 고속 레일은 `hyve-serde` 바이너리를 HTTP 본문·WebTransport로 나르고 차단 시 같은 프레임을 WS로 운반, 표준 레일은 HTTP/JSON+WS. `?ticket=` 핸드셰이크 및 폴백 `seq` 연속 복구) 통합 실행 및 뷰 언마운트 시 구조적 취소 전파 |
 | **옵트인 웹뷰 어댑터** | `serge-adapter-webview` | 네이티브 UI는 기본적으로 웹뷰를 절대 쓰지 않으나, 네이티브 앱 일부 슬롯에 웹 화면을 띄워야 할 때 **같은 레포의 `serge-web-dom` 산출물을 네이티브 웹뷰 서피스로 마운트하고 `hyve-serde` IPC로 상태를 동기화하는 내부 옵트인 어댑터** |
-| **프로덕션 웹 서빙 접점** | `orbic::orbic-adapter-serge` | `serge` 웹 타깃의 프로덕션 서빙 및 SSR 호스팅은 `orbic`이 담당 (§3 참조) |
+| **프로덕션 웹 서빙 접점** | `orbic::orbic-adapter-serge`, 일반 정적 호스트 | 서버가 있는 앱의 프로덕션 서빙 및 SSR 호스팅은 `orbic`이 담당 (§3 참조). 서버 없이 공개 라우트만 있는 앱(예: hyperish.co)은 정적 export 폴더를 일반 정적 호스트(Cloudflare Pages 등)가 서빙 (§3.6, 제안, 2026-12-08). 어느 쪽이든 `serge`는 출력만 만들고 서빙하지 않음 |
 
 ### 2.1 `serge-adapter-client`의 Phase 1 범위 (제안, 2026-11-24)
 
@@ -90,7 +106,7 @@ Metal 인수는 두 생산자 패스를 같은 인코더에 기록하고 클립,
 
 ## 3. 프로덕션 번들과 서빙 v1 (Phase 2 설계 확정, 2026-11-26)
 
-`hyve-serge build`가 프로덕션 번들 루트에 UTF-8 JSON `serge-bundle.json`을 씁니다. 정적 호스트는 이 파일과 산출물만 읽습니다. SSR을 사용하는 호스트는 `serge-web-ssr`의 트레이트도 링크합니다. 개발 서버는 `build_web`으로 소스 번들을 만듭니다. 프로덕션 빌드는 해시 에셋과 빌드별 페이지를 검증한 뒤 매니페스트를 원자적으로 교체합니다. [현재 Bundle](../crates/serge-web-dev/src/bundle.rs)
+`hyve-serge build`가 프로덕션 번들 루트에 UTF-8 JSON `serge-bundle.json`을 씁니다. 번들을 서빙하는 호스트는 이 파일과 산출물만 읽습니다. 매니페스트를 읽지 않는 일반 정적 호스트(Cloudflare Pages, nginx 등)는 URL과 페이지 파일의 대응을 모르므로, 그런 호스트에 여러 페이지 사이트를 올릴 때는 번들을 바꿔 쓴 정적 export 폴더를 씁니다(§3.6, 제안, 2026-12-08). SSR을 사용하는 호스트는 `serge-web-ssr`의 트레이트도 링크합니다. 개발 서버는 `build_web`으로 소스 번들을 만듭니다. 프로덕션 빌드는 해시 에셋과 빌드별 페이지를 검증한 뒤 매니페스트를 원자적으로 교체합니다. [현재 Bundle](../crates/serge-web-dev/src/bundle.rs)
 
 **파일 권한 (제안, 2026-12-08)**: 프로덕션 빌드가 쓰는 파일(에셋, 페이지, `index.html`, `serge-bundle.json`)은 Unix에서 모드 `0644`를 요청해 만듭니다. 프로세스의 umask가 그보다 좁히면 그것을 따르므로, 보통의 umask `022`에서는 `0644`입니다. 다른 사용자로 도는 정적 서버(nginx 등)가 읽을 수 있어야 하기 때문입니다. 0.1.4까지는 원자적 교체에 쓰는 임시 파일(`tempfile`의 `NamedTempFile`)의 기본 모드 `0600`이 이름을 바꾼 뒤에도 남아, 빌드한 사용자만 읽을 수 있었습니다(2026-12-08 점검). 폴더는 전처럼 `create_dir_all`이 umask대로 만듭니다. Windows에는 이 모드가 없습니다. [쓰기와 시험](../crates/serge-web-dev/src/production.rs)
 
@@ -138,7 +154,7 @@ pub enum SergeRoute {
 }
 ```
 
-**마운트.** Orbic은 새 번들을 별도 루트에서 전부 검증한 뒤 한 번에 교체합니다. 파일 경로는 정상 상대 경로만 허용하고 심볼릭 링크·상위 경로·공개 에셋과 라우트 HTML의 별칭을 거부합니다. 에셋 길이와 해시(URL·파일·필드 일치), MIME 타입, HTML 존재, 중복 URL·패턴, 에셋·API·관리 접두어를 직접 선언한 UI 라우트의 충돌, SSR 핸들러 존재와 `buildId` 일치를 확인합니다. 실패하면 이전 번들을 계속 제공합니다. 진행 중 응답은 시작한 번들을 끝까지 참조합니다. 새 배포 직전에 열린 페이지가 청크를 받을 수 있도록 현재 및 직전 성공 번들의 검증된 공개 해시 에셋을 제공합니다. 그보다 오래된 페이지에서 에셋이 사라지면 현재 URL을 한 번 다시 로드합니다.
+**마운트.** Orbic은 새 번들을 별도 루트에서 전부 검증한 뒤 한 번에 교체합니다. 파일 경로는 정상 상대 경로만 허용하고 심볼릭 링크·상위 경로·공개 에셋과 라우트 HTML의 별칭을 거부합니다. 에셋 길이와 해시(URL·파일·필드 일치), MIME 타입, HTML 존재, 중복 URL·패턴, 에셋·API·관리 접두어를 직접 선언한 UI 라우트의 충돌, SSR 핸들러 존재와 `buildId` 일치를 확인합니다. 실패하면 이전 번들을 계속 제공합니다. 진행 중 응답은 시작한 번들을 끝까지 참조합니다. 새 배포 직전에 열린 페이지가 청크를 받을 수 있도록 현재 및 직전 성공 번들의 검증된 공개 해시 에셋을 제공합니다. 그보다 오래된 페이지에서 에셋이 사라지면 현재 URL을 한 번 다시 로드합니다. 정적 export는 이 직전 번들 에셋 규칙의 예외입니다(§3.6, 제안, 2026-12-08).
 
 **요청.** Orbic의 API·관리 경로가 먼저입니다. 예약 접두어와 그 아래 경로는 해당 어댑터가 끝까지 처리합니다. 예를 들어 미등록 `/v1/...`와 `/assets/...`는 각각 API와 에셋의 404입니다. 나머지 요청은 선언 순서상 처음 일치하는 UI 라우트로 갑니다. 정적 파일은 목록으로만 접근하고, HTML은 라우트 가드를 통과한 뒤에만 제공합니다. 보호된 사용자 데이터를 SSG에 굽지 않습니다. UI 경로의 GET·HEAD를 처리하고, 일치하는 UI 경로의 다른 메서드는 405와 `Allow: GET, HEAD`, 미등록 경로는 404입니다. 요청 경로를 디스크 경로에 이어 붙이지 않습니다. [현재 라우터의 패턴과 탐색 순서](../crates/serge-router/src/lib.rs)
 
@@ -146,7 +162,9 @@ pub enum SergeRoute {
 
 **캐시.** 공개 해시 에셋은 `public, max-age=31536000, immutable`과 SHA-256 ETag를 사용합니다. 이 TTL은 URL이 내용에 묶인 에셋에 정한 제품 기본값입니다. 공개 정적 HTML은 `no-cache`로 재검증하고 보호된 HTML·요청별 SSR은 `private, no-store`로 응답합니다. HEAD·조건부 요청도 먼저 같은 권한을 검사합니다. HEAD는 본문을 전송하지 않습니다. [HTTP 의미론](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2) · [HTTP 캐싱](https://www.rfc-editor.org/rfc/rfc9111.html) · [불변 응답](https://www.rfc-editor.org/rfc/rfc8246.html)
 
-앱의 `[package.metadata.serge]`에서 `export`에 `SergeApp::run()`을 호출하는 바이너리 이름을, `ssg`에 빌드할 공개 경로 목록을, `ssr`에 서버 렌더링할 라우트 패턴 목록을 지정합니다. 빌더가 앱의 실제 라우터에서 선언 순서와 가드를 읽습니다. 가드가 있는 화면을 SSG로 지정하면 빌드가 실패합니다. 플레이그라운드는 홈을 SSG로 만들고 직접 접근한 `/projects`에는 서버 세션 가드를 적용합니다. 로컬에서 재현하려면 `CHROMEDRIVER=/path/to/chromedriver python3 apps/serge-playground/tests/browser/production.py`를 실행합니다. [프로덕션 빌더](../crates/serge-web-dev/src/production.rs) · [Chrome 통합 테스트](../apps/serge-playground/tests/browser/production.py)
+위의 요청·라우트 권한·캐시 규칙은 orbic `SergeHost`가 지킵니다. 정적 export(§3.6, 제안, 2026-12-08)에는 서버의 가드 검사와 요청 때 렌더가 없습니다(§3.6의 "거절하는 라우트"). 캐시 값은 `_headers`에 같게 적고, ETag·조건부 요청·HEAD·405는 그 정적 호스트가 처리합니다.
+
+앱의 `[package.metadata.serge]`에서 `export`에 `SergeApp::run()`을 호출하는 바이너리 이름을, `ssg`에 빌드할 공개 경로 목록을, `ssr`에 서버 렌더링할 라우트 패턴 목록을 지정합니다. 빌더가 앱의 실제 라우터에서 선언 순서와 가드를 읽습니다. 가드가 있는 화면을 SSG로 지정하면 빌드가 실패합니다. 경로 나열과 라우트별 전달 방식은 앱 코드로 옮기고, 이 `ssg`·`ssr` 목록은 덮어쓰기로 남깁니다([§3.2](#route-delivery), 제안, 2026-12-08). 웹 전용 앱이 `export` 실행 파일을 따로 두지 않아도 export되게 하는 것도 같은 계획에 있습니다. 지금은 `export`가 없으면 `/` 하나의 CSR 셸만 나옵니다(`crates/serge-web-dev/src/production.rs:259-267`). 플레이그라운드는 홈을 SSG로 만들고 직접 접근한 `/projects`에는 서버 세션 가드를 적용합니다. 로컬에서 재현하려면 `CHROMEDRIVER=/path/to/chromedriver python3 apps/serge-playground/tests/browser/production.py`를 실행합니다. [프로덕션 빌더](../crates/serge-web-dev/src/production.rs) · [Chrome 통합 테스트](../apps/serge-playground/tests/browser/production.py)
 
 <a id="ssr-v1"></a>
 
@@ -185,6 +203,178 @@ Orbic은 매칭한 경로(쿼리 제외), 원본 쿼리(`?` 제외), 요청 ID�
 `Html`은 200 또는 404와 UTF-8 HTML을, `Redirect`는 같은 출처의 루트 상대 경로와 307(임시)/308(영구)을 뜻합니다. 호스트는 목적지를 URL로 해석해 출처를 확인하고 `//`로 시작하는 값·역슬래시·제어문자를 거부합니다. 헤더를 보내기 전 오류는 Orbic이 요청 ID를 담은 공개 오류로 변환합니다. 전송을 시작한 뒤에는 스트림을 실패로 종료하고 요청 ID를 기록합니다. HEAD는 같은 권한·상태·헤더를 계산한 후 본문 생산을 종료합니다.
 
 Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코딩해 비실행 데이터 블록에 base64로 싣습니다. 부트스트랩은 빌드 ID와 모델/코덱 지문을 확인하고 바이트 검증을 통과한 값만 복원합니다. 오래되거나 손상된 상태는 버리고 같은 URL을 CSR로 새로 마운트합니다. 입력 이벤트나 서버 변경 요청을 자동 재생하지 않습니다. [rkyv 검증](https://rkyv.org/validation.html)
+
+<a id="route-delivery"></a>
+
+### 3.2 라우트 전달 방식과 경로 나열 (제안, 2026-12-08)
+
+§3.2~§3.6은 serge로 hyperish.co를 만드는 데 필요한 웹 출력의 설계입니다. 다음은 사용자가 정했습니다(확정, 2026-12-08).
+- "상용 수준 폴리싱"의 첫 합격 기준이 그 사이트입니다.
+- 호스팅은 Cloudflare Pages이고, 정본 주소는 apex `hyperish.co`이며 `www`는 apex로 리다이렉트합니다.
+- 공개 때 분석은 두지 않습니다.
+- 사이트는 영어가 먼저이고, 한국어는 나중에 `/ko/`로 둡니다.
+
+그 밖의 설계는 모두 제안이고 아직 구현되지 않았습니다. 단계와 순서는 [`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)에 있습니다.
+
+**전달 방식.** 라우트마다 브라우저에 무엇을 보낼지 정합니다.
+
+| 방식 | 보내는 것 | 번들 v1의 `mode` |
+|---|---|---|
+| `static` | 빌드 때 렌더한 HTML만 보냅니다. 모듈 스크립트(wasm)를 넣지 않습니다. | 경로마다 `ssg` |
+| `hydrate` | 빌드 때 렌더한 HTML과 모듈 스크립트를 보내고, wasm이 하이드레이션합니다. | 경로마다 `ssg` |
+| `csr` | 앱 셸을 보내고, 클라이언트에서만 그립니다. | `csr` |
+
+- 번들 계약(§3의 v1)은 바꾸지 않습니다. `static`과 `hydrate`는 페이지 HTML에 모듈 스크립트가 있는지만 다르므로, 매니페스트는 둘을 구분하지 않고 orbic은 지금처럼 파일을 그대로 서빙합니다.
+- `static` 라우트의 컴포넌트와 내용은 wasm에 들어가지 않습니다. 같은 앱 크레이트를 `wasm32`로도 빌드하므로, `static` 라우트는 wasm 빌드의 라우터에 등록하지 않아 그 컴포넌트가 링크되지 않게 합니다. 방법은 아래 선언 API와 함께 정하고, CI의 wasm 크기 예산이 확인합니다. 클라이언트 라우터는 `static` 라우트를 그리지 않으므로, 그 경로로 가는 링크는 브라우저 이동입니다([링크 활성화](#link-activation)). 그래서 `static` 페이지를 더해도 wasm 바이트는 같습니다. `static` 페이지 사이를 오가는 것도 모두 브라우저 이동이라, 런타임의 스크롤·제목·포커스 처리가 필요 없습니다.
+- 사이트에서는 홈, 제품, 문서, 벤치마크, 404를 `static`으로, `/search`만 `hydrate`로 둡니다.
+
+**경로 나열.** `static`·`hydrate` 라우트의 구체 경로는 앱 코드가 나열합니다.
+- 파라미터가 없는 패턴은 그 자체가 경로입니다.
+- 파라미터가 있는 공개 라우트(`/docs/{section}/{page}`)는 경로 목록을 내는 함수를 함께 선언해야 합니다. 나열하지 않은 파라미터 라우트를 `static`·`hydrate`로 두면 빌드가 실패합니다.
+- 가드가 있는 라우트는 지금처럼 SSG로 낼 수 없습니다(`crates/serge-web-dev/src/production.rs:300-304`).
+- `static`·`hydrate` 라우트는 나열한 경로만 `ssg`로 내고, 패턴 자체의 `csr` 폴백은 내지 않습니다. 나열 밖의 경로는 not-found(§3.5)입니다. 지금 빌더는 패턴과 같은 경로가 목록에 없으면 그 패턴을 `csr`(또는 `ssr`)로도 냅니다(`crates/serge-web-dev/src/production.rs:326-338`).
+- 경로 목록과 방식은 export 프로토콜 v2(§3.3)로 빌더에 갑니다. 라우트에 방식과 경로 목록을 적는 선언 API의 이름과 모양은 아직 정하지 않았고, 정하면 `01-dx-and-dsl.md`에 적습니다.
+
+**기본값과 Cargo 목록.** 전달 방식을 적지 않은 라우트는 지금처럼 `csr`입니다. §3.1 바로 앞 문단의 Cargo `ssg`·`ssr` 목록은 덮어쓰기로 남습니다.
+- `ssg`에 적은 경로는 그 패턴에 대해 코드의 나열을 대신합니다. 방식을 적지 않은 라우트라면 `hydrate`가 됩니다(지금의 `ssg`와 같되, 패턴의 `csr` 폴백은 내지 않음).
+- `ssr`은 세 전달 방식과 따로 두는 덮어쓰기입니다. 여기 적은 패턴은 지금처럼 orbic이 요청 때 렌더하고(번들 v1의 `ssr`), 코드에서 정한 방식을 덮습니다. 같은 패턴의 경로를 `ssg`에도 적으면 지금처럼 빌드가 실패합니다(`crates/serge-web-dev/src/production.rs:300-304`). 정적 export는 `ssr` 라우트를 거절합니다(§3.6). 단 코드에서 `static`으로 정한 패턴을 `ssr`에 적으면 빌드가 실패합니다. `static` 라우트는 wasm 라우터에 없어(위 "전달 방식") 하이드레이션할 수 없기 때문입니다.
+- 그래서 패턴과 같은 경로만 적은 지금의 앱(플레이그라운드의 `ssg = ["/"]`, `apps/serge-playground/Cargo.toml:67`)은 그대로 빌드되고 결과도 같습니다. 파라미터 패턴의 경로 일부만 적은 앱은 달라집니다. 지금은 나열하지 않은 경로를 그 패턴의 `csr` 폴백이 그리지만, 이 규칙에서는 not-found가 됩니다. 그런 패턴은 경로를 모두 나열하거나 `csr`로 둡니다.
+
+**지금 코드 (41dea66)**: 전달 방식과 코드의 경로 나열은 없습니다. SSG 경로는 Cargo 메타데이터의 문자열 목록뿐이고(`crates/serge-web-dev/src/production.rs:206-220, 254-255`), 목록의 경로는 SSG가 됩니다. 패턴과 같은 경로가 목록에 없는 패턴은 Cargo `ssr` 목록에 있으면 SSR, 아니면 CSR이 되고, 그 아래 경로를 나열해 SSG로 낸 패턴도 CSR로 함께 나갑니다(같은 파일 326-338). 모든 SSG 페이지는 같은 셸에 들어가므로 모듈 스크립트를 싣습니다(같은 파일 307-320).
+
+<a id="export-v2"></a>
+
+### 3.3 export 프로토콜 v2 (제안, 2026-12-08)
+
+빌더(`hyve-serge build`)가 앱의 내보내기 실행 파일을 돌려 라우트 목록과 페이지 HTML을 얻는 약속입니다. 번들 v1(§3)과는 다른 계약입니다.
+
+**v1 (지금 코드, 41dea66).** 빌더는 `SERGE_EXPORT_OUTPUT`에 결과 파일 경로를 주고 실행 파일을 돌립니다(`crates/serge-web-dev/src/production.rs:222-244`).
+- `SERGE_EXPORT_PATH`가 없으면 앱은 `[패턴, 보호 여부]` 쌍의 JSON 배열을 씁니다(`crates/serge/src/lib.rs:274-278`).
+- 있으면 그 경로의 `#serge-root` 안쪽 HTML을 라이트 테마로 렌더해 씁니다(같은 파일 270-272).
+- 빌더는 SSG 경로마다 프로세스를 하나씩 띄웁니다(`production.rs:305`). 결과에는 버전, head, 상태 코드가 없습니다.
+
+**v2.** 빌더는 v2를 요청하는 표시와 Cargo 덮어쓰기 목록(§3.2)을 넘겨 프로세스를 한 번만 띄웁니다. 앱은 그 프로세스 안에서 라우트 목록과 모든 경로의 렌더 결과를 씁니다.
+- **라우트 목록**: 패턴마다 가드 여부, 전달 방식, 나열한 경로.
+- **경로마다**:
+  - 경로와 상태 코드(보통 200, not-found 라우트는 404, §3.5).
+  - head(§3.4). `serge-web-ssr`가 이스케이프까지 마친 태그입니다.
+  - `#serge-root` 안쪽 HTML. 렌더는 테마를 받지 않습니다([스타일 모델](#style-model)).
+  - 이 경로로 301 리다이렉트할 옛 경로 목록. 문서 front matter의 `redirect_from`에서 오고, 정적 export의 `_redirects`가 됩니다(§3.6).
+- **에셋 채널**: export하면서 만든 파일(생성한 이미지·데이터 등)을 번들에 싣는 길입니다.
+  - 앱은 빌더가 준 폴더에 파일을 쓰고, 이름과 미디어 타입을 결과에 적습니다.
+  - URL은 내용으로 정해지는 `/assets/<sha256>/<이름>`이므로, 앱이 같은 렌더 안에서 그 URL을 페이지에 적을 수 있습니다.
+  - 빌더는 해시를 다시 계산해 맞는지 확인한 뒤 매니페스트 `assets[]`에 넣습니다(번들 v1 형식 그대로).
+- **형식**: UTF-8 JSON이고, 최상위 객체의 `version`이 `2`입니다. 타입은 양쪽이 이미 의존하는 `serge-web-ssr`에 한 번만 정의합니다.
+- **v1도 계속 읽습니다.** v1 앱은 v2 표시를 모르고 JSON 배열을 쓰므로, 빌더는 그것을 보고 v1 방식(경로마다 프로세스, head·상태 없음)으로 돌아갑니다. 미리 빌드해 배포한 새 `hyve-serge`가 이전 serge에 고정된 앱도 빌드해야 하기 때문입니다.
+
+<a id="page-head"></a>
+
+### 3.4 페이지별 head (제안, 2026-12-08)
+
+페이지마다 `<head>`에 들어갈 항목을 렌더하면서 모읍니다.
+- **항목**: `<title>`, description, canonical, Open Graph(`og:*`), `twitter:card`, JSON-LD, 아이콘 링크, `theme-color`, noindex(`<meta name="robots" content="noindex">`).
+- **canonical**: 사이트 출처와 경로를 이은 절대 URL이고, `og:url`도 같은 값입니다.
+  - 출처는 `[package.metadata.serge] site = { origin = "https://hyperish.co" }`에서 읽습니다. hyperish.co는 apex가 정본입니다(확정, 2026-12-08).
+  - 경로는 쿼리를 빼고 끝 슬래시 없이 씁니다. §3.6의 끝 슬래시 변형에서만 붙입니다.
+- **겹칠 때**: 같은 항목이 여럿이면 마지막 값을 씁니다. 레이아웃이 기본값을 두고 페이지가 덮어쓰는 순서입니다. `og:*`는 property마다 하나만 남깁니다.
+- **이스케이프**: JSON-LD는 실행되지 않는 데이터 블록(`<script type="application/ld+json">`)으로 내고, 내용의 `</`를 `<\/`로 바꿔 블록을 닫지 못하게 합니다. 그 밖의 값은 `escape_html`로 이스케이프합니다(`crates/serge-web-ssr/src/render.rs:10`).
+- **누가 넣는지**:
+  - 모으기와 직렬화는 `serge-web-ssr`이 맡습니다. export는 v2 결과로 넘기고(§3.3), SSR 핸들러(§3.1)는 자기 HTML 안에 같은 head를 냅니다.
+  - 빌더는 셸의 `<title>`을 바꾸고 나머지 태그를 `</head>` 앞에 넣습니다.
+  - 기본 셸의 빈 아이콘(`<link rel="icon" href="data:,">`)은 빼고, 아이콘은 이 API가 맡습니다. 페이지와 레이아웃이 아이콘을 정하지 않고 앱의 `public/`에 `favicon.ico`도 없으면 빌더가 지금처럼 `<link rel="icon" href="data:,">`를 넣어, 브라우저의 `/favicon.ico` 요청과 404를 막습니다(`05-implementation-plan.md` 프리릴리스 기록의 alpha.0).
+- **스트리밍**: 스트리밍 SSR(§1.1의 3번)이 들어오면 head는 첫 본문 청크 전에 끝나야 합니다. 지금 SSR은 동기 렌더라(`crates/serge-web-ssr/src/render.rs:25-32`) 이 문제가 없습니다.
+- **클라이언트의 제목**: 하이드레이션하는 라우트(`hydrate`, Cargo `ssr` 목록의 패턴)에서는 클라이언트의 `document.title`도 이 API가 정합니다.
+  - 마운트와 클라이언트 이동 때 페이지가 정한 제목을 쓰고, 페이지가 정하지 않았을 때만 `SergeApp::title`을 씁니다. 그래서 하이드레이션 전후의 `<title>`이 같습니다.
+  - 이번 단계에서 클라이언트가 바꾸는 것은 제목뿐이고, 다른 태그는 서버 HTML의 것을 그대로 둡니다.
+  - CI는 export한 각 `hydrate` 페이지에서 하이드레이션 전과 뒤의 `#serge-root`와 `<title>`이 같은지 봅니다.
+- **언어**: 영어가 먼저이므로(확정, 2026-12-08) 셸의 `lang="en"`을 그대로 씁니다. 페이지별 `lang`은 `/ko/`를 더할 때 이 API에 더합니다.
+- **앱 쪽 API**: `ui!`의 `Head { .. }` 노드입니다(`01-dx-and-dsl.md` §1의 "콘텐츠 위젯과 head"). 모으는 방식의 레퍼런스는 `leptos_meta`입니다(`02-architecture.md` §3 끝).
+
+**지금 코드 (41dea66)**: 페이지별 head가 없습니다. 기본 셸의 `<title>`은 패키지 이름이고(`crates/serge-web-dev/src/bundle.rs:34, 149`), `lang="en"`과 빈 아이콘이 고정입니다(같은 파일 30, 35). 프로덕션 빌드는 `serge-build` meta만 더합니다(`crates/serge-web-dev/src/production.rs:440-444`). wasm은 실행되면 `document.title`을 `SergeApp::title`로 덮고(`crates/serge-web-dom/src/lib.rs:254`), 그 기본값은 `"serge"`입니다(`crates/serge-router/src/lib.rs:189`).
+
+<a id="public-files"></a>
+
+### 3.5 `public/` 루트 파일과 not-found (제안, 2026-12-08)
+
+**`public/`.** 앱 패키지의 `public/`(`web/` 옆) 아래 파일은 해시하지 않고, 같은 상대 경로로 출력의 루트에 그대로 싣습니다.
+- 주소가 고정이어야 하는 파일(`robots.txt`, `favicon.ico`, `.well-known/*`, OG 이미지)을 위한 것입니다.
+- 개발 서버도 같은 주소로 서빙해, dev와 release가 같게 합니다.
+- 내용을 고쳐 쓰지 않습니다(위 에셋 참조 치환의 대상이 아님).
+- 라우트 HTML, `/assets/`, 정적 export의 생성 파일(§3.6)과 주소가 겹치면 빌드가 실패합니다. 단 `robots.txt`는 앱이 두면 그것을 쓰고 생성하지 않습니다.
+- 번들 v1 매니페스트에는 이 파일들의 목록이 없으므로 orbic은 아직 서빙하지 않습니다. v1은 모르는 부가 필드를 건너뛰므로 선택 필드로 목록을 더할 수는 있지만, 이번 단계에서는 정하지 않습니다.
+
+**not-found 라우트.** 앱은 맞는 라우트가 없을 때 그릴 not-found 라우트를 하나 둘 수 있습니다.
+- 서버 렌더와 export는 그것을 상태 404로 렌더하고, 정적 export는 루트의 `404.html`로 씁니다. 이 페이지는 noindex이고 sitemap에 들어가지 않습니다.
+- 클라이언트 라우터도 not-found 라우트를 압니다. 페이지를 불러오거나 기록을 오갈 때 주소에 맞는 라우트가 없으면 그것을 그립니다. 그래서 `hydrate`로 낸 404 페이지나 앱 셸이 하이드레이션 뒤에도 같은 내용을 보입니다. 단 클라이언트가 그리는 것은 not-found 라우트가 `static`이 아닐 때뿐입니다. `static`이면 wasm에 없으므로(§3.2), 맞지 않는 주소는 브라우저가 불러 서버의 404 페이지(정적 export에서는 `404.html`)를 받습니다.
+- 링크나 `navigate`로 가는, 클라이언트가 그리지 않는 경로는 not-found로 그리지 않고 브라우저 이동을 합니다([링크 활성화](#link-activation)). 서버에 그 경로의 정적 페이지가 있을 수 있기 때문입니다.
+- not-found 라우트도 전달 방식(§3.2)을 가지며, 사이트에서는 `static`입니다.
+- orbic이 맞는 라우트가 없을 때 이 페이지를 404 본문으로 쓰는 것은 orbic 쪽 후속입니다.
+
+**지금 코드 (41dea66)**:
+- 프로덕션 빌드는 `web/` 아래의 `.html`을 버리고(`index.html`은 셸로 씀, `crates/serge-web-dev/src/production.rs:426`), 나머지는 해시된 `/assets/<sha256>/<이름>`으로만 싣습니다(같은 파일 164-203, 433-435). 원래 주소의 사본은 디버그 빌드에만 남깁니다(같은 파일 465-470). 그래서 개발 서버에서 되던 `/robots.txt` 같은 고정 주소(`crates/serge-web-dev/src/server.rs:301-312`)가 release에는 없습니다.
+- 라우터는 맞는 라우트가 없으면 `No screen for {path}` 문자열을 그리고(`crates/serge-router/src/lib.rs:562-565`), not-found 라우트를 둘 API가 없습니다.
+- orbic `SergeHost`는 맞는 라우트가 없으면 HTML 페이지 없이 `route_not_found` 오류를 냅니다(orbic 693e6b1, `crates/orbic-adapter-serge/src/lib.rs:336-338`).
+
+<a id="static-export"></a>
+
+### 3.6 정적 export 어댑터 (제안, 2026-12-08)
+
+검증된 번들을, 매니페스트를 읽지 않는 일반 정적 호스트가 서빙할 수 있는 파일 폴더로 바꿔 씁니다. `serge-web-dev`의 출력이고, 서빙은 그 호스트가 합니다(`02-architecture.md` §2). 첫 호스트는 Cloudflare Pages이고(확정, 2026-12-08), `_headers`·`_redirects`는 Pages가 읽는 형식입니다. 외부 호환은 어댑터로 한다는 패밀리 규칙(`hyperish/docs` `00-vision.md`)에 따라 번들 계약은 바꾸지 않습니다.
+
+**입력과 출력 폴더.**
+- 같은 빌드에서 번들을 검증한 뒤 돕니다.
+- 입력은 검증된 번들(`VerifiedBundle`), export v2 결과(경로별 head·상태·리다이렉트, §3.3), 앱의 `public/`(§3.5), `site.origin`(§3.4)입니다.
+- export v1만 말하는 앱에는 정적 export를 내지 않고 그 이유(head·상태·리다이렉트가 없음)를 알립니다. 번들은 지금처럼 냅니다.
+- 번들 폴더에는 이전 빌드의 `pages/<buildId>/`가 남으므로(빌더가 지우지 않음), 출력은 빈 폴더에 새로 씁니다. 폴더의 자리는 M1에서 정합니다.
+- 앱의 `[package.metadata.serge]`에 `site`가 있으면 `hyve build`가 번들과 함께 이 폴더를 내고, `wrangler pages deploy <dir>` 한 줄을 알립니다(`hyve/docs/01-dx-and-dsl.md`의 "정적 사이트").
+
+**파일.**
+
+| 파일 | 내용 |
+|---|---|
+| 라우트 HTML | `static`·`hydrate` 경로마다 하나입니다. 기본은 `<path>.html`(`/docs/x` → `docs/x.html`, `/` → `index.html`)이고 canonical에 끝 슬래시가 없습니다. 끝 슬래시 변형은 `<path>/index.html`이고, canonical과 sitemap 주소에 끝 슬래시를 붙입니다. 가드도 파라미터도 없는 `csr` 라우트는 앱 셸을 그 경로의 파일로 씁니다(나머지는 아래 "거절하는 라우트"). |
+| `assets/<sha256>/<이름>` | 번들의 해시 에셋을 그대로 복사합니다. |
+| `404.html` | not-found 라우트(§3.5)입니다. 앱에 not-found 라우트가 없어도 serge의 최소 404 페이지를 늘 씁니다. Pages 문서에 따르면 최상위 `404.html`이 없을 때 모르는 경로에 루트 `index.html`을 줍니다(M1 fixture로 확인할 것). |
+| `public/`의 파일 | 그대로 루트에 둡니다(§3.5). |
+| `sitemap.xml` | noindex가 아닌 `static`·`hydrate` 페이지의 canonical 절대 URL입니다. |
+| `robots.txt` | 모두 허용하고 `Sitemap: <origin>/sitemap.xml`을 적습니다. 앱이 `public/robots.txt`를 두면 그것을 씁니다. |
+| `_redirects` | `redirect_from`(§3.3)의 옛 경로마다 새 경로로 301입니다. |
+| `_headers` | 아래 캐시·CSP·noindex 규칙입니다. |
+
+**`_headers`.**
+- **캐시**:
+  - `/assets/*`는 `Cache-Control: public, max-age=31536000, immutable`로 §3의 캐시와 같습니다.
+  - HTML과 `/pagefind/*`(검색 색인)는 매번 다시 확인하게 합니다(`no-cache`).
+- **CSP**: 모든 경로에 붙입니다.
+  - CSP는 `serge-web-ssr`의 상수 하나로 두고, orbic `SergeHost`도 그 상수를 씁니다. 지금은 orbic에만 있습니다(orbic 693e6b1, `crates/orbic-adapter-serge/src/lib.rs:28`).
+  - 공개 때 분석을 두지 않으므로(확정, 2026-12-08) 외부 출처를 허용하지 않습니다. 나중에 분석을 더하면 CSP 허용과 개인정보 안내를 함께 바꿉니다.
+  - 덮어쓴 속성의 inline 스타일이 남으므로 `style-src`의 `'unsafe-inline'`은 그대로입니다. style 속성 없는 엄격한 CSP는 이번 단계에 넣지 않습니다.
+  - Cloudflare zone이 HTML을 고치는 기능(Rocket Loader, 이메일 난독화, 자동 분석 비컨)은 꺼 둡니다. 켜 두면 이 CSP에 없는 스크립트가 들어갑니다.
+- **미리보기 noindex**: 미리보기 호스트(`*.pages.dev`)에는 `X-Robots-Tag: noindex`를 붙여 검색에 잡히지 않게 합니다. 호스트별 규칙을 `_headers`로 쓸 수 있는지는 아직 확인하지 않았습니다(M1 fixture로 확인할 것).
+
+**URL과 호스트 동작.**
+- serge 패턴은 끝 슬래시를 금지하므로(`crates/serge-web-ssr/src/manifest.rs:198`), 기본은 끝 슬래시 없는 canonical과 `<path>.html`입니다. 라우터는 빈 마디를 버리므로 `/docs`와 `/docs/`가 같은 라우트에 맞습니다(`crates/serge-router/src/lib.rs:407`).
+- `/docs`와 `/docs/{section}/{page}`처럼 `docs.html`과 `docs/` 폴더가 함께 생길 때 Pages가 어떻게 답하는지는 확인한 적이 없습니다.
+  - M1 첫머리에 이런 충돌을 담은 fixture를 올려, `/docs`, `/docs/`, `/docs.html`, `/docs/a`, `/docs/a/`, `/nope`의 상태 코드와 `Location`을 기록합니다.
+  - 문제가 있으면 끝 슬래시 변형으로 바꿉니다.
+- URL 경로는 ASCII만 씁니다. 라우터가 고정 마디를 퍼센트 디코딩하지 않고 비교하기 때문입니다(`crates/serge-router/src/lib.rs:414`). 한글은 제목 앵커 id에만 씁니다.
+- `www`를 apex로 리다이렉트하는 것은 사용자가 정했습니다(확정, 2026-12-08). 그 리다이렉트는 이 폴더가 아니라 호스트 설정으로 만듭니다.
+
+**거절하는 라우트.** 정적 호스트는 요청 때 렌더하거나 권한을 확인할 수 없습니다.
+- 파라미터가 있는 `csr` 라우트가 있으면 export가 실패합니다. 셸을 둘 파일 경로가 없기 때문입니다.
+- 가드가 있는 라우트가 있으면 `csr`이어도 export가 실패합니다. 정적 호스트는 HTML을 내기 전에 권한을 확인할 수 없기 때문입니다(orbic `SergeHost`는 가드를 통과한 뒤에만 HTML을 냄, §3 "요청").
+- 보호된 라우트와 SSR 라우트를 SSG로 내지 않는 기존 검사(`crates/serge-web-dev/src/production.rs:300-304`)는 그대로 씁니다.
+- `ssr` 라우트가 있어도 export가 실패합니다. 요청 때 렌더할 서버가 없어 쓸 파일이 없기 때문입니다.
+
+**이전 배포의 에셋.** 정적 호스트는 배포마다 폴더 전체를 바꾸므로, 직전 번들의 에셋을 남기지 않습니다. 그래서 §3 마운트의 "현재 및 직전 성공 번들의 공개 해시 에셋 제공"은 정적 export에 적용하지 않습니다. 이 예외를 받아들이는 이유는 다음과 같습니다.
+- `static` 페이지는 wasm을 받지 않으므로 영향이 없습니다.
+- 배포 직전에 열린 `hydrate` 페이지가 사라진 에셋을 받지 못하면, SSG HTML은 그대로 보이고 상호작용만 없습니다. 새로 고치면 회복됩니다.
+
+**지금 코드 (41dea66)**: 정적 export 어댑터는 없습니다.
+- SSG 페이지는 `pages/<buildId>/<n>.html`로만 나오고(`crates/serge-web-dev/src/production.rs:296-321`), URL과 파일의 대응은 `serge-bundle.json`에만 있습니다. `/`만 `index.html`로 복사합니다(같은 파일 471-480). 그래서 여러 페이지 사이트는 지금 orbic `SergeHost` 없이 서빙할 수 없습니다.
+- 프로덕션 빌드는 에셋, 페이지, `index.html`, `serge-bundle.json`만 쓰고(같은 파일 459-481), sitemap·robots·404·`_headers`·`_redirects`를 쓰는 코드는 없습니다.
+- CSP·캐시 헤더·가드는 `SergeHost`가 요청 때 붙입니다.
+- §3 마운트의 "에셋이 사라지면 한 번 다시 로드"는 클라이언트에 아직 없습니다. 셸의 부트스트랩(`crates/serge-web-dev/src/bundle.rs:39-42`)에 실패 처리가 없고, `serge-web-dom`에도 그런 코드가 없습니다.
 
 <a id="webview-v1"></a>
 

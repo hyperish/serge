@@ -82,9 +82,9 @@ CHROMEDRIVER=<chromedriver 경로> cargo test --target wasm32-unknown-unknown -p
 
 | 번호 | 문서 | 내용 |
 |---|---|---|
-| 00 | [개요와 범위](docs/00-overview.md) | `serge`의 정체성(웹 DOM + 네이티브 GPU/CPU 통합), 레퍼런스, 네이티브 WebView 금지 및 `orbic`과의 역할 경계 |
+| 00 | [개요와 범위](docs/00-overview.md) | `serge`의 정체성(웹 DOM + 네이티브 GPU/CPU 통합), 레퍼런스, 네이티브 WebView 금지 및 `orbic`·일반 정적 호스트(제안)와의 역할 경계 |
 | 01 | [DX 및 DSL 설계](docs/01-dx-and-dsl.md) | 단일 공통 proc macro UI DSL(QML/Slint + Dioxus `rsx!`), 컴포넌트 체이닝 조립, 로컬 개발 환경 |
 | 02 | [아키텍처와 크레이트 구조](docs/02-architecture.md) | `apps/`, `crates/` 모노레포 구성, 공통 UI 코어와 Web(`serge-web-*`) / Native(`serge-native-*`) 크레이트 분담 |
-| 03 | [파이프라인과 호환 어댑터](docs/03-adapters-and-pipeline.md) | Leptos형 DOM 파이프라인, GPUI/Rune형 GPU+CPU 폴백 파이프라인, `orbic` 프로덕션 서빙 핸드오프 및 옵트인 웹뷰 어댑터 |
+| 03 | [파이프라인과 호환 어댑터](docs/03-adapters-and-pipeline.md) | Leptos형 DOM 파이프라인, GPUI/Rune형 GPU+CPU 폴백 파이프라인, `orbic` 프로덕션 서빙 핸드오프, 일반 정적 호스트용 정적 export(제안), 옵트인 웹뷰 어댑터 |
 | 04 | [결정 기록](docs/04-open-questions.md) | `serge` 레포의 열린 항목과 확정된 계약 |
-| 05 | [구현 계획](docs/05-implementation-plan.md) | Phase 1 작업 순서와 완료 기준 |
+| 05 | [구현 계획](docs/05-implementation-plan.md) | Phase 1 작업 순서와 완료 기준, 상용 수준 폴리싱의 첫 단계(serge로 hyperish.co, 제안) |
