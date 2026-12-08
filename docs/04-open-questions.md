@@ -23,7 +23,7 @@
   - **(b) `hyve::asset!`과 한 경로 규칙**: `asset!` 하나가 hyve의 경로 규칙(패키지 루트 기준, 예: `asset!("/web/img/hero.png")`)을 쓰고, 내는 값만 타깃에 따라 다르게 합니다(예: 웹 이미지는 해시 URL과 고유 크기를 serge 타입으로 주고, 네이티브는 지금의 hyve처럼 바이트를 넣음). 이때 `hyve::prelude`와 `serge::prelude`가 둘 다 `asset!`을 내보내면, 확정 예시(`01-dx-and-dsl.md` §1)처럼 두 prelude를 glob으로 함께 가져오는 파일에서 `asset!`을 쓰는 순간 이름이 모호하다는 컴파일 오류가 납니다. 패밀리 규칙도 함께 가져오는 prelude 사이의 같은 심볼을 막습니다(`hyperish/docs` `06-naming-conventions.md` §3). 그래서 이 방식에서는 `asset!`을 한쪽 prelude에서만 내보내야 합니다.
   - **어느 쪽이든**: 해시 URL을 컴파일 때 정할 수 있는 것은 빌더가 고쳐 쓰지 않는 파일(이미지 등)뿐입니다. 빌더는 CSS·JS·매니페스트 안의 참조를 해시 URL로 바꾼 뒤 그 바이트로 해시를 냅니다(`crates/serge-web-dev/src/production.rs:176-185`).
   - **지금**: serge에는 이 매크로가 없습니다.
-- **#8 · 빌드에 들어가는 `MPL-2.0` 크레이트 `option-ext`** (2026-12-08 기록). `serge/native-system`이 쓰는 directories 6.0.0이 `dirs-sys` 0.5.0을 거쳐 `option-ext` 0.2.0(`MPL-2.0`)을 끌어와, macOS·Windows·Linux 빌드에 컴파일됩니다. 그 코드를 실제로 부르는 것은 Linux 경로(`dirs-sys`의 `xdg_user_dirs`)뿐입니다. 2026-11-26에 directories를 들일 때의 기록은 직접 의존성의 라이선스만 적었습니다. 수정하지 않는 외부 의존성이라 패밀리 규칙(`hyperish/docs` `05-development-rules.md` §7의 6번)에는 어긋나지 않지만, 배포할 때 그 파일의 소스를 받을 수 있게 해야 하는 조건이 생깁니다. 이대로 둘지, `directories`를 다른 크레이트나 직접 구현으로 바꿀지 사용자가 정합니다. 기록은 [선택형 네이티브 어댑터](02-architecture.md)에 있습니다.
+- **#8 · 빌드에 들어가는 `MPL-2.0` 크레이트 `option-ext`** (2026-12-08 기록). `serge/native-system`이 쓰는 directories 6.0.0이 `dirs-sys` 0.5.0을 거쳐 `option-ext` 0.2.0(`MPL-2.0`)을 끌어와, macOS·Windows·Linux 빌드에 컴파일됩니다. 그 코드를 실제로 부르는 것은 Linux 경로(`dirs-sys`의 `xdg_user_dirs`)뿐입니다. 2026-11-26에 directories를 들일 때의 기록은 직접 의존성의 라이선스만 적었습니다. 수정하지 않는 외부 의존성이지만, `MPL-2.0`은 파일 단위 카피레프트라 패밀리 규칙이 외부 의존성에 요구하는 허용 라이선스가 아닙니다(`hyperish/docs` `05-development-rules.md` §7의 6번). 수정하지 않은 파일은 `MIT` 코드와 함께 배포할 수 있지만, 배포할 때 그 파일의 소스를 받을 수 있게 해야 합니다. 규칙의 예외로 기록하고 이대로 둘지, `directories`를 다른 크레이트나 직접 구현으로 바꿀지 사용자가 정합니다. 기록은 [선택형 네이티브 어댑터](02-architecture.md)에 있습니다.
 
 ## 결정됨
 
@@ -55,13 +55,13 @@
   - **구현 상태**: 없습니다. 계획의 M2이고, 색 프로퍼티의 값 타입이 바뀌는 깨지는 변경입니다. [테마 색](01-dx-and-dsl.md) · [프로퍼티 값](01-dx-and-dsl.md) · [스타일 모델과 골격](03-adapters-and-pipeline.md#style-model)
 - **접근성 이름과 역할을 모든 타깃에** (제안, 2026-12-08)
   - **결정**: 모든 위젯이 공통 프로퍼티 `label`과 `role`을 받고, 모든 타깃이 이를 씁니다. 랜드마크 역할(`Role::Main`, `Role::Navigation` 등)도 여기에 들어갑니다.
-    - 웹과 SSR은 역할에 맞는 요소(`<main>`, `<nav>`)나 `role`·`aria-label` 속성을 씁니다.
+    - 웹과 SSR은 역할에 맞는 요소(`<main>`, `<nav>`)나 `role`·`aria-label` 속성을 씁니다. 역할 없는 `<div>`(ARIA의 `generic`)처럼 이름을 가질 수 없는 요소에는 `aria-label`을 쓰지 않고 개발 빌드가 경고합니다.
     - 네이티브는 AccessKit의 역할과 이름으로 넘깁니다.
     - `web::aria_label`·`web::role`은 HTML 속성을 그대로 쓰는 탈출구로 남습니다. 둘 다 쓰면 웹에서는 `web::` 값이 이깁니다.
   - **이유**: 데스크톱·iOS·Android의 AccessKit 트리에도 이름과 역할이 필요합니다. 기준 4의 모바일 앱도 화면 읽기 프로그램이 이 트리를 읽습니다.
   - **바뀌는 기록**: 2026-11-18~19 확정 기록 "`web::*`/`native::*` 네임스페이스 확정"에서 네임스페이스 규칙은 그대로입니다. 바뀌는 것은 `01-dx-and-dsl.md` §1이 `web::aria_label`을 웹 전용 시맨틱 속성으로 분류한 부분뿐입니다.
   - **고르지 않은 방식**: `web::` 속성을 더 늘리기(`aria_*`, `tabindex`). 웹에서만 동작해 네이티브와 갈라집니다.
-  - **지금**: 웹의 `web::aria_label`·`web::role`뿐입니다(`crates/serge-core/src/target_attrs.rs:24-31`). 네이티브의 역할은 위젯 종류로 정해지고, 이름은 위젯의 글자에서만 옵니다(`crates/serge-native/src/accessibility.rs:17-30`, `:57-63`).
+  - **지금**: 위젯에 이름과 역할을 주는 공통 프로퍼티는 없고, 앱이 정하는 길은 웹의 `web::aria_label`·`web::role`입니다(`crates/serge-core/src/target_attrs.rs:24-31`). 예외는 외부 뷰포트의 `label`로, 웹과 SSR은 `role="img"`와 `aria-label`로(`crates/serge-web-dom/src/viewport.rs:38-40`, `crates/serge-web-ssr/src/render.rs:103-104`), 네이티브는 AccessKit 이름으로 씁니다. 네이티브의 역할은 위젯 종류로 정해지고, 이름은 위젯의 글자(`Text`는 값), 뷰포트의 `label`, 루트 창의 제목에서 옵니다(`crates/serge-native/src/accessibility.rs:17-38`, `:54-63`).
   - **구현 상태**: 없습니다. 계획의 M3입니다. [콘텐츠 위젯과 head](01-dx-and-dsl.md)
 - **`Prose`: 이번 단계의 단일 UI 문법 원칙 예외** (제안, 2026-12-08)
   - **규칙**: 이번 단계에 더하는 새 위젯(`Heading`, `Image`, `Table`, `Disclosure` 등)은 웹과 SSR에서 완전하고, 네이티브에서는 1단계까지 갑니다. 1단계는 그려지고 AccessKit 역할이 있는 수준이며, 완전한 구현은 채팅·모바일 단계에서 합니다. 같은 `ui!` 트리가 모든 타깃에서 돈다는 단일 UI 문법 원칙(`00-overview.md` §1, `02-architecture.md` §2 "단일 반응성 및 UI 문법")을 지키기 위한 하한입니다.
@@ -69,7 +69,7 @@
     - 이유: 문서 본문은 문단 안의 서식 있는 글자(strong·em·code·링크)와 목록, 코드 블록, 표입니다. 네이티브 창에서 이것을 제대로 그리려면 parley의 범위별 스타일과 링크 hit-test, taffy grid가 필요한데, 모두 채팅·대시보드·모바일 단계로 미뤘습니다. 이 단계의 사이트는 웹 전용 앱이라 네이티브 창에서 문서를 그릴 곳이 없습니다.
     - `Prose`와 문서 모델은 `serge-core`에 있어 모든 타깃에서 컴파일됩니다. Markdown을 그 모델로 바꾸는 `serge-content`만 네이티브 전용이고 wasm에 들어가지 않습니다(`02-architecture.md` §2). 예외는 네이티브 창의 렌더러에만 해당합니다. 네이티브 창은 문서 제목을 이름으로 단 빈 자리 상자를 그리고, 개발 빌드는 한 번 경고합니다.
   - **지금**: `Prose`도 `serge-content`도 없습니다. 위젯은 11종이고(`crates/serge-core/src/element.rs:97-120`), `Text`는 서식 없는 문자열 하나만 담습니다.
-  - **끝나는 조건**: 네이티브의 서식 있는 텍스트가 들어오면 예외를 없앱니다. [콘텐츠 위젯과 head](01-dx-and-dsl.md)
+  - **끝나는 조건**: 네이티브가 문단 안의 서식(parley의 범위별 스타일), 링크 hit-test, 표의 열 맞춤(taffy grid)을 갖추면 예외를 없앱니다. M3의 서식 있는 텍스트 위젯은 네이티브 1단계에서 문단 하나를 한 스타일로 그리므로 이 조건을 채우지 않습니다. [콘텐츠 위젯과 head](01-dx-and-dsl.md)
 - **라우트별 전달 방식** (제안, 2026-12-08)
   - **결정**: 라우트마다 전달 방식을 정합니다.
     - `static`: SSG HTML만 보내고 wasm 스크립트를 넣지 않습니다.
@@ -81,7 +81,7 @@
     - 페이지 사이의 이동은 모두 브라우저 이동이라, 런타임의 스크롤·제목·포커스 처리가 필요 없습니다.
   - **`hydrate` 라우트에 필요한 것**:
     - head API가 클라이언트의 `document.title`을 맡아 `app.title`이 덮지 않게 합니다. Cargo `ssr` 목록의 패턴도 하이드레이션하므로 같습니다.
-    - 클라이언트 라우터가 not-found 라우트를 압니다.
+    - 클라이언트 라우터가 not-found 라우트와, 파라미터가 있는 `hydrate` 패턴의 나열한 경로를 압니다([§3.2](03-adapters-and-pipeline.md#route-delivery)).
     - CI가 export한 각 hydrate 페이지에서 하이드레이션 전과 뒤의 `#serge-root`와 `<title>`이 같은지 봅니다.
   - **라우트 나열**: 경로는 코드에서 나열하고, 파라미터가 있는 공개 라우트는 경로를 나열해야 합니다. `static`·`hydrate` 패턴은 나열한 경로만 내고, 지금처럼 패턴 자체를 `csr`로 함께 내지는 않습니다. `[package.metadata.serge]`의 `ssg`·`ssr` 목록(`03-adapters-and-pipeline.md` §3)은 덮어쓰기용으로 남습니다. `ssr`은 세 방식과 따로, orbic이 요청 때 렌더할 패턴입니다(코드에서 `static`으로 정한 패턴은 적을 수 없음, [§3.2](03-adapters-and-pipeline.md#route-delivery)).
   - **지금**:
@@ -92,10 +92,10 @@
 - **정적 호스트: export 어댑터와 이전 에셋 예외** (제안, 2026-12-08)
   - **결정**: 검증된 번들을 plain 파일 폴더로 바꿔 쓰는 출력을 `serge-web-dev`에 둡니다.
     - 내보내는 것: 라우트마다 HTML, 해시 에셋(`assets/`), `404.html`, `public/`의 루트 파일, `sitemap.xml`, `robots.txt`, `_redirects`(301). 폴더의 자리는 M1에서 정합니다.
-    - `_headers`: 해시된 에셋은 immutable로, HTML과 `/pagefind/*`는 다시 확인하도록 캐시합니다. CSP는 serge-web-ssr의 상수 하나로 두고 orbic과 함께 씁니다. 미리보기 호스트에는 `X-Robots-Tag: noindex`를 붙입니다.
+    - `_headers`: 해시된 에셋은 immutable로, HTML과 `/pagefind/*`는 다시 확인하도록 캐시합니다. CSP는 serge-web-ssr의 상수 하나로 두고 orbic과 함께 씁니다. `*.pages.dev` 호스트에는 `X-Robots-Tag: noindex`를 붙입니다.
   - **번들 계약**: 바꾸지 않습니다. 외부 호환은 어댑터로 한다는 패밀리 규칙(`hyperish/docs` `00-vision.md`)에 맞습니다. 보호된 라우트와 SSR 라우트를 정적 HTML로 내지 않는 기존 검사(`crates/serge-web-dev/src/production.rs:300-304`)를 그대로 쓰고, 파라미터가 있는 `csr` 라우트는 정적 호스트가 서비스할 수 없으므로 거절합니다. 가드가 있는 라우트는 `csr`이어도 거절하고, `ssr` 라우트도 거절합니다. 정적 호스트는 HTML을 내기 전에 권한을 확인할 수 없고, 요청 때 렌더할 서버도 없기 때문입니다([정적 export](03-adapters-and-pipeline.md#static-export)의 "거절하는 라우트").
   - **예외**: 번들 v1은 새 배포 직전에 열린 페이지를 위해 현재와 직전 성공 번들의 해시 에셋을 함께 냅니다(`03-adapters-and-pipeline.md` §3 "마운트"). 정적 호스트에서는 배포 사이에 이전 에셋을 남기지 않습니다.
-    - 정적 페이지는 wasm을 받지 않으므로 영향이 없습니다.
+    - 정적 페이지는 wasm을 받지 않습니다. 배포 사이에 내용이 바뀐 lazy 이미지만 받지 못하고, 새로 고치면 됩니다.
     - `/search`처럼 하이드레이션하는 페이지는 새로 고치면 됩니다.
   - **바뀌는 기록**: 2026-11-17 "`orbic` 프로덕션 서빙 분리 확정"과 #2(2026-11-26)는 그대로입니다. 풀스택 앱의 프로덕션 서빙은 orbic이 맡고, 이 export는 공개 라우트만 있는 사이트를 위한 출력이 하나 더 생기는 것입니다.
   - **지금**: 여러 페이지 SSG를 서비스하려면 orbic의 `SergeHost`가 필요합니다.
@@ -115,7 +115,7 @@
 - **링크 활성화: 라우터가 맡는 클릭** (제안, 2026-12-08)
   - **결정**: 하이드레이션 뒤 라우터는 같은 출처이면서 클라이언트가 그리는 경로의 수정키 없는 왼쪽 클릭만 받습니다. 외부 주소, `mailto:`·`tel:`, `#` 조각이 있는 주소, `static` 경로와 클라이언트가 그리지 않는 경로는 브라우저에 맡깁니다. 네이티브는 `http`·`https` 주소를 OS의 기본 브라우저로 엽니다.
   - **바뀌는 기록**: 2026-12-02 [링크 대상](03-adapters-and-pipeline.md#link-href) 계약이 "수정키 없는 클릭은 하이드레이션 뒤 라우터가 처리하므로, 외부 주소로의 이동은 이 계약 밖"으로 둔 것을 바꿉니다. 같은 기록에서 네이티브가 `to`를 모두 라우터로 넘긴다는 부분도 바꿉니다(`http`·`https`는 OS 브라우저로). 아래 `href` 허용 목록은 그대로입니다.
-  - **지금**: 웹은 `href`가 있는 링크의 수정키 없는 왼쪽 클릭을 모두 라우터로 보냅니다(`crates/serge-web-dom/src/lib.rs:812-824`). 그래서 외부 링크와 `#anchor`가 하이드레이션 뒤 깨집니다.
+  - **지금**: 웹은 `href`가 있는 링크에서 Ctrl·Meta·Shift가 없는 왼쪽 클릭을 모두 라우터로 보냅니다(`crates/serge-web-dom/src/lib.rs:812-824`). Alt는 보지 않습니다. 그래서 외부 링크와 `#anchor`가 하이드레이션 뒤 깨집니다.
   - **구현 상태**: 없습니다. 계획의 M1입니다. [링크 활성화](03-adapters-and-pipeline.md#link-activation)
 - **`Link`의 `href` 허용 목록(제안)** (2026-12-02): 외부 리뷰가 지적한 `javascript:` 링크를 고친 것이며, 사용자가 정한 것이 아닙니다. 웹의 `Link`는 스킴이 없는 값과 `http`·`https`·`mailto`·`tel`만 `href`로 내고, `javascript:`·`data:` 같은 그 밖의 스킴은 `href` 없이 그립니다. 스킴은 WHATWG URL 파서대로 읽고, SSR과 DOM이 같은 판정을 씁니다. [링크 대상](03-adapters-and-pipeline.md#link-href)
 - **위젯 세대 정리와 에셋 참조 치환** (2026-11-30, 0.1.1의 제안대로 결정). 위젯 빌드는 현재·직전 세대를 남기고 10분 넘게 바뀌지 않은 옛 세대를 지웁니다. 프로덕션 빌드는 스크립트와 HTML의 꾸밈없는 상대 경로를 URL이 들어가는 자리에서만 해시 URL로 바꿉니다. [위젯](01-dx-and-dsl.md) · [에셋 참조 치환](03-adapters-and-pipeline.md)
@@ -132,7 +132,7 @@
   - Phase 1(`v0.1.0`): `serge-core`·`serge-macros`(`ui!` 5대 문법)·`serge-style`·`serge-router` + Web DOM(`tachys`·`serge-web-dev`) + Desktop Native(`taffy`·`wgpu`·`vello_cpu` 폴백·`parley`/`swash`·`winit`) + `serge-adapter-client`(Tier 1 인프로세스 · Tier 3 원격 요청-응답)
   - Phase 2(`v0.2.0`): `serge-web-ssr`(SSR/SSG/SEO)·`serge-web-ionic`·`persistent_signal`·Desktop 멀티 윈도우/메뉴바/트레이/`AccessKit`·`serge-adapter-client` Tier 2 Shm IPC
   - Phase 3(`v0.3.0+`): iOS/Android 풀 HW·SW SDK + Dynamic Island/WidgetKit/Glance 코드젠 + 옵트인 `serge-adapter-webview` + `serge-adapter-client` 실시간 스트림(WebTransport·WS 폴백) (`02-architecture.md` §3)
-  - (제안, 2026-12-08) 상용 수준 폴리싱의 hyperish.co 단계가 Phase 2 가운데 정적 export 어댑터와 페이지별 head(위 `serge-web-ssr`의 SSG·SEO)를 앞당깁니다([`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)). 나머지 Phase 2 범위는 그대로입니다. 그 단계의 릴리스 버전은 위 #6입니다.
+  - (제안, 2026-12-08) 상용 수준 폴리싱의 hyperish.co 단계가 Phase 2 가운데 정적 export 어댑터와 페이지별 head(위 `serge-web-ssr`의 SSG·SEO)를 앞당깁니다([`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)). 나머지 Phase 2 범위는 그대로입니다. 새 크레이트 `serge-content`(`02-architecture.md` §1)도 이 단계(M4)에서 만들고, 이 단계의 릴리스에 들어갑니다. 그 단계의 릴리스 버전은 위 #6입니다.
 - **시그널 표기를 단일 `Signal<T>`로 통일** (2026-11-24): `SyncSignal`·"이원화 시그널" 표기를 `hyve`가 확정한 단일 `Copy` 핸들 `Signal<T>`로 바로잡음. 스레드 모드는 `hyve-state` 내부 스토리지에서 갈림 (`00-overview.md` §1, §2, `03-adapters-and-pipeline.md` §2)
 - **Phase 컷에 `serge-adapter-client` 배치** (2026-11-24): Phase 1의 `#[server]` 호출이 성립하도록 Tier 1 인프로세스와 Tier 3 원격 요청-응답을 Phase 1에, Tier 2 Shm IPC를 Phase 2에, 실시간 스트림(WebTransport·WS 폴백)을 `orbic-adapter-ws`와 같은 Phase 3에 배치(위 목록에 반영)
 - **Dual-Rail 폴백에서도 고속 레일은 `hyve-serde` 바이너리 유지** (2026-11-24): WebTransport가 막혀 WS로 폴백해도 같은 바이너리 프레임을 운반하며, JSON은 표준 레일 전용 (`03-adapters-and-pipeline.md` §2)

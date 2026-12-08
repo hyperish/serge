@@ -141,7 +141,7 @@ vello_cpu 0.4.0의 타깃 초기화 경로를 편입해 전체를 덮는 첫 불
 - 페이지마다 title·description·canonical·Open Graph·JSON-LD·아이콘이 있고, `sitemap.xml`과 `robots.txt`가 있습니다. 이미지는 크기를 적고 lazy로 불러옵니다.
 - 문서와 내용 페이지는 JS 없는 정적 HTML입니다. wasm은 상호작용이 있는 페이지(검색)에서만 받습니다. 페이지를 더해도 wasm 바이트는 같고, 그 크기(brotli)에는 CI 예산을 둡니다.
 - OS의 라이트·다크를 CSS만으로 따르고 처음 그릴 때 깜빡이지 않습니다. 375px 폭에서 가로 스크롤이 없습니다.
-- Chrome·Firefox·Safari(데스크톱)와 iOS Safari에서 확인합니다. 로컬 export 서버나 공개 뒤의 실제 도메인에서 Lighthouse SEO 100, 접근성 95 이상, CLS 0.1 미만이고, axe의 serious 위반이 0입니다.
+- Chrome·Firefox·Safari(데스크톱)와 iOS Safari에서 확인합니다. 로컬 export 서버나 공개 뒤의 실제 도메인에서 Lighthouse SEO 100, 접근성 95 이상, CLS 0.1 미만이고, axe의 serious·critical 위반이 0입니다.
 - 정직성 검사가 빌드에 들어갑니다. 숫자는 버전·날짜·기기와 함께만 나옵니다. "production-ready", "faster than bun", "120fps", "Swagger UI" 같은 문구가 export한 페이지의 본문·meta·JSON-LD 어디에든 나오면 빌드가 실패합니다.
 - 새 위젯은 웹과 SSR에서 완전하고, 네이티브에서는 1단계(그려지고 AccessKit 역할이 있음)까지 됩니다. 같은 `ui!` 트리가 모든 타깃에서 돈다는 단일 UI 문법 원칙(`02-architecture.md` §2 "단일 반응성 및 UI 문법") 때문이고, 예외는 `Prose` 하나입니다(`04-open-questions.md`). 완전한 네이티브 구현은 채팅·모바일 앱 때 합니다.
 
@@ -149,8 +149,8 @@ vello_cpu 0.4.0의 타깃 초기화 경로를 편입해 전체를 덮는 첫 불
 
 serge 41dea66과 hyve 80d696f의 코드를 읽어 찾은 것이고, 브라우저나 기기에서 재현하지는 않았습니다(**미검증**). 사이트와 상관없이 고칩니다.
 
-1. 하이드레이션 뒤 `Link`가 수정 키 없는 왼쪽 클릭을 모두 막고 라우터로 보냅니다. 그래서 외부 링크(`https://…`)와 `#anchor`가 깨집니다(`crates/serge-web-dom/src/lib.rs:812-824`). M1에서 고칩니다.
-2. 고정 경로로 참조하는 파일(`robots.txt`, 아이콘, 이미지)이 dev에서는 나오지만 release 번들에는 실리지 않습니다. HTML이 아닌 원본 파일을 release가 아닐 때만 그대로 쓰기 때문입니다(`crates/serge-web-dev/src/production.rs:426, 465-470`). M1에서 고칩니다.
+1. 하이드레이션 뒤 `Link`가 Ctrl·Meta·Shift가 없는 왼쪽 클릭을 모두 막고 라우터로 보냅니다(Alt는 보지 않음). 그래서 외부 링크(`https://…`)와 `#anchor`가 깨지고, Alt(macOS의 Option)+클릭으로 링크 대상을 내려받는 동작도 라우터로 갑니다(`crates/serge-web-dom/src/lib.rs:812-824`). M1에서 고칩니다.
+2. 고정 경로로 참조하는 파일(`robots.txt`, 아이콘, 이미지)이 dev에서는 나오지만 release 번들에는 실리지 않습니다. HTML이 아닌 원본 파일을 release가 아닐 때만 그대로 쓰기 때문입니다(`crates/serge-web-dev/src/production.rs:426, 465-470`). M1에서 `public/`의 파일을 release 출력에 싣고, 정적 export는 그 주소로 냅니다(`03-adapters-and-pipeline.md` §3.5). orbic `SergeHost`는 번들 v1 매니페스트에 그 파일의 목록이 없어 아직 서빙하지 않으므로, orbic이 서빙하는 앱(hyve 풀스택 템플릿 등)에는 그 뒤에도 남습니다.
 3. 모든 SSG 페이지가 셸 하나의 `<title>`을 나눠 씁니다(`crates/serge-web-dev/src/production.rs:296-321`). 앱이 `web/index.html`을 두지 않으면 그 제목은 패키지 이름이고(`crates/serge-web-dev/src/bundle.rs:34, 146-152`), 하이드레이션 뒤에는 `app.title`(기본값 `"serge"`)이 덮습니다(`crates/serge-web-dom/src/lib.rs:254`, `crates/serge-router/src/lib.rs:189`). M1의 head API가 맡습니다.
 4. `hyve new`로 만든 웹 전용 앱은 경로를 내보낼 실행 파일(exporter)이 없어 SSG가 전혀 안 되고, `/` 하나를 브라우저에서 그립니다(hyve `apps/hyve-cli/templates/serge-app/Cargo.toml.tmpl:32-35`). M1에서 고칩니다.
 5. 클라이언트 라우터는 모르는 경로를 "No screen for {path}"로 그립니다. 그래서 정적 404 페이지가 하이드레이션 뒤 사라집니다(`crates/serge-router/src/lib.rs:562-565`). M1에서 고칩니다.
