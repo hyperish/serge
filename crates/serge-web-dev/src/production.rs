@@ -348,10 +348,22 @@ fn routes(
     Ok(out)
 }
 
+/// The mode a bundle file is created with on Unix: readable by a static
+/// server running as another user. The process's umask can only narrow it.
+/// A temporary file's own default, `0o600`, would stay after the rename.
+#[cfg(unix)]
+const FILE_MODE: u32 = 0o644;
+
 fn atomic_file(path: &Path, data: &[u8]) -> Result<(), Error> {
     let dir = path.parent().unwrap();
     fs::create_dir_all(dir).map_err(failed)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(failed)?;
+    let mut tmp = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.permissions(fs::Permissions::from_mode(FILE_MODE));
+    }
+    let mut tmp = tmp.tempfile_in(dir).map_err(failed)?;
     tmp.write_all(data).map_err(failed)?;
     tmp.persist(path).map_err(failed)?;
     Ok(())
@@ -525,6 +537,36 @@ mod reference_tests {
             needles(manifest, "app.webmanifest", "icon.png"),
             ["\"icon.png\""]
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod file_mode_tests {
+    use super::{FILE_MODE, atomic_file};
+    use std::fs::{self, OpenOptions};
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    /// A bundle file gets the mode any file created with `0o644` gets under
+    /// this process's umask (`0644` under the usual `022`), not a temporary
+    /// file's `0600`, also when it replaces an older file.
+    #[test]
+    fn bundle_files_are_readable_by_other_users_as_the_umask_allows() {
+        let dir = tempfile::tempdir().unwrap();
+        let reference = dir.path().join("reference");
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(FILE_MODE)
+            .open(&reference)
+            .unwrap();
+        let expected = fs::metadata(&reference).unwrap().permissions().mode() & 0o777;
+        let page = dir.path().join("pages/build/0.html");
+        for content in ["<p>first</p>", "<p>second</p>"] {
+            atomic_file(&page, content.as_bytes()).unwrap();
+            assert_eq!(fs::read_to_string(&page).unwrap(), content);
+            let mode = fs::metadata(&page).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, expected, "{mode:o} != {expected:o}");
+        }
     }
 }
 
