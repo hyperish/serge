@@ -37,7 +37,7 @@ const USAGE: &str = "usage:
   hyve-serge stages
   hyve-serge --version | --help
   hyve-serge widgets -p <package>
-  hyve-serge build [--debug] [-p <package>] [--features <a,b>] [--out <dir>]
+  hyve-serge build [--debug] [-p <package>] [--features <a,b>] [--out <dir>] [--site-out <dir>]
   hyve-serge dev [--web | --native] [-p <package>] [--port <n>] [--api-proxy <url>] [--features <a,b>] [--no-watch] [--release]";
 
 enum Fail {
@@ -60,6 +60,7 @@ struct Opts {
     package: Option<String>,
     features: Vec<String>,
     out: Option<PathBuf>,
+    site_out: Option<PathBuf>,
     port: Option<u16>,
     api_proxy: Option<String>,
     no_watch: bool,
@@ -92,6 +93,7 @@ fn parse(cmd: &str, args: &[String], allowed: &[&str]) -> Result<Opts, Fail> {
                     .filter(|s| !s.is_empty()),
             ),
             "--out" => o.out = Some(PathBuf::from(value()?)),
+            "--site-out" => o.site_out = Some(PathBuf::from(value()?)),
             "--port" => {
                 let v = value()?;
                 o.port = Some(
@@ -190,7 +192,15 @@ fn build(args: &[String]) -> Result<(), Fail> {
     let o = parse(
         "build",
         args,
-        &["--web", "--debug", "-p", "--package", "--features", "--out"],
+        &[
+            "--web",
+            "--debug",
+            "-p",
+            "--package",
+            "--features",
+            "--out",
+            "--site-out",
+        ],
     )?;
     let ws = workspace()?;
     let packages: Vec<_> = if let Some(name) = &o.package {
@@ -215,9 +225,16 @@ fn build(args: &[String]) -> Result<(), Fail> {
             // A web app's library exports its pages in a process of this
             // tool (`serge::exporter!`).
             export_host: std::env::current_exe().ok(),
+            site_dir: o.site_out.clone(),
         };
         let b = serge_web_dev::build_production(&ws, app, &opts)?;
         eprintln!("hyve-serge: {} → {}", app.name, b.dir.display());
+        if let Some(site) = &b.site {
+            // A static site (`site = { origin = .. }`): the folder a static
+            // host serves, and how to put it on Cloudflare Pages.
+            eprintln!("hyve-serge: {} static site → {}", app.name, site.display());
+            eprintln!("  deploy: wrangler pages deploy {}", site.display());
+        }
     }
     Ok(())
 }
@@ -520,6 +537,7 @@ fn dev_web(o: &Opts, native: Option<()>) -> Result<(), Fail> {
                 features: o.features.clone(),
                 out_dir: Some(dir.path().into()),
                 export_host: None,
+                site_dir: None,
             },
         )?;
         Ok(dir)

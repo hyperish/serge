@@ -23,6 +23,9 @@ pub struct BuildOptions {
     /// passes itself. Without one, an app needs an `export` executable to
     /// export its pages.
     pub export_host: Option<PathBuf>,
+    /// Where to write the static site of an app with a `site` table
+    /// (default `target/serge-site/<package>`, §3.6).
+    pub site_dir: Option<PathBuf>,
 }
 
 /// A built bundle.
@@ -30,6 +33,9 @@ pub struct BuildOptions {
 pub struct Bundle {
     /// The directory to serve.
     pub dir: PathBuf,
+    /// The static site folder, for an app with a `site` table
+    /// (`docs/03-adapters-and-pipeline.md` §3.6).
+    pub site: Option<PathBuf>,
 }
 
 const INDEX: &str = r#"<!doctype html>
@@ -172,5 +178,5 @@ pub(crate) fn build_wasm(
         )
         .map_err(|e| Error::new(format!("writing index.html: {e}")))?;
     }
-    Ok(Bundle { dir })
+    Ok(Bundle { dir, site: None })
 }

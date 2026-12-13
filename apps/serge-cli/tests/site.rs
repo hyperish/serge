@@ -48,20 +48,16 @@ fn get(addr: &str, path: &str) -> (String, Vec<u8>) {
     (status, raw[split + 4..].to_vec())
 }
 
+/// Removes a bundle [`build`] wrote, and its site.
+fn clean(out: &Path) {
+    let _ = std::fs::remove_dir_all(out);
+    let _ = std::fs::remove_dir_all(format!("{}-site", out.display()));
+}
+
+/// Builds the site's bundle into `out` (and its static site next to it,
+/// so tests running at once do not share a folder).
 fn build(out: &Path) {
-    let out = hyve_serge(&[
-        "build",
-        "--debug",
-        "-p",
-        "serge-site",
-        "--out",
-        out.to_str().unwrap(),
-    ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    build_into(out, &PathBuf::from(format!("{}-site", out.display())));
 }
 
 /// A production bundle carries `public/` unhashed at the root, and lists
@@ -83,7 +79,7 @@ fn public_files_ship_at_their_own_addresses_in_the_bundle() {
             .all(|a| !a.url.ends_with("security.txt")),
         "a public file became a hashed asset"
     );
-    let _ = std::fs::remove_dir_all(out);
+    clean(&out);
 }
 
 /// The prerendered page at `path` in a built bundle.
@@ -145,7 +141,7 @@ fn every_page_gets_its_title_and_head() {
         search.contains("<title>Search · Serge site</title>"),
         "{search}"
     );
-    let _ = std::fs::remove_dir_all(out);
+    clean(&out);
 }
 
 /// The site has no exporter executable: its pages come from its library
@@ -196,7 +192,117 @@ fn static_pages_load_no_wasm_and_their_code_stays_out_of_it() {
         !text.contains(STATIC_ONLY),
         "a static page's code reached the wasm"
     );
+    clean(&out);
+}
+
+/// The static export (`docs/03-adapters-and-pipeline.md` §3.6): a folder a
+/// plain static host serves, with a file per page, the hashed assets the
+/// pages link, `404.html`, `public/`, `sitemap.xml`, `robots.txt`,
+/// `_redirects` and `_headers`, and the line that deploys it.
+#[test]
+fn the_build_writes_a_static_site_folder() {
+    let out = scratch("export-bundle");
+    let site = scratch("export-site");
+    let run = hyve_serge(&[
+        "build",
+        "--debug",
+        "-p",
+        "serge-site",
+        "--out",
+        out.to_str().unwrap(),
+        "--site-out",
+        site.to_str().unwrap(),
+    ]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{said}");
+    assert!(
+        said.contains(&format!("wrangler pages deploy {}", site.display())),
+        "{said}"
+    );
+    let read = |name: &str| {
+        std::fs::read_to_string(site.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    for (file, title) in [
+        ("index.html", "Serge site"),
+        ("docs.html", "Docs · Serge site"),
+        ("docs/install.html", "Install · Serge site"),
+        ("docs/routing.html", "Routing · Serge site"),
+        ("about.html", "About · Serge site"),
+        ("search.html", "Search · Serge site"),
+        ("404.html", "Not found · Serge site"),
+    ] {
+        let html = read(file);
+        assert!(
+            html.contains(&format!("<title>{title}</title>")),
+            "{file}: {html}"
+        );
+        let module = html.contains("type=\"module\"");
+        assert_eq!(module, file == "search.html", "{file}: {html}");
+        // Every hashed URL the page links is in the folder.
+        for (at, _) in html.match_indices("\"/assets/") {
+            let url = &html[at + 2..];
+            let url = &url[..url.find('"').unwrap()];
+            assert!(site.join(url).is_file(), "{file} links missing {url}");
+        }
+    }
+    let not_found = read("404.html");
+    assert!(not_found.contains("This page is not here"));
+    assert!(not_found.contains(r#"<meta name="robots" content="noindex">"#));
+    assert!(!not_found.contains("rel=\"canonical\""));
+    assert_eq!(read(".well-known/security.txt"), SECURITY_TXT);
+    assert!(site.join("favicon.svg").is_file());
+    assert!(!site.join("serge-bundle.json").exists() && !site.join("pages").exists());
+
+    let sitemap = read("sitemap.xml");
+    for path in [
+        "/",
+        "/docs",
+        "/docs/install",
+        "/docs/routing",
+        "/about",
+        "/search",
+    ] {
+        let loc = format!("<loc>https://site.serge.example{path}</loc>");
+        assert!(sitemap.contains(&loc), "{loc} in {sitemap}");
+    }
+    assert_eq!(sitemap.matches("<loc>").count(), 6, "{sitemap}");
+    assert_eq!(
+        read("robots.txt"),
+        "User-agent: *\nAllow: /\n\nSitemap: https://site.serge.example/sitemap.xml\n"
+    );
+    assert_eq!(read("_redirects"), "/install /docs/install 301\n");
+    let headers = read("_headers");
+    assert!(
+        headers.contains("/assets/*\n  ! Cache-Control\n"),
+        "{headers}"
+    );
+    assert!(headers.contains(serge_web_ssr::CONTENT_SECURITY_POLICY));
+
+    // A second build replaces the folder.
+    let stale = site.join("docs/stale.html");
+    std::fs::write(&stale, "old").unwrap();
+    build_into(&out, &site);
+    assert!(!stale.exists(), "the folder is written afresh");
     let _ = std::fs::remove_dir_all(out);
+    let _ = std::fs::remove_dir_all(site);
+}
+
+fn build_into(out: &Path, site: &Path) {
+    let run = hyve_serge(&[
+        "build",
+        "--debug",
+        "-p",
+        "serge-site",
+        "--out",
+        out.to_str().unwrap(),
+        "--site-out",
+        site.to_str().unwrap(),
+    ]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 /// The dev server serves `public/` at the same addresses.

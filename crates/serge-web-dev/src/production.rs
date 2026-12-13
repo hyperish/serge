@@ -229,6 +229,8 @@ struct Exported {
     result: Option<ExportResult>,
     /// The files its exporter generated, written to the stage.
     assets: Vec<SergeAsset>,
+    /// The not-found page's document (a static site's `404.html`).
+    not_found: Option<String>,
 }
 
 /// The bundle's routes, from the app's exporter
@@ -263,6 +265,7 @@ fn routes(
             }],
             result: None,
             assets: Vec::new(),
+            not_found: None,
         })
     };
     let Some(exporter) = crate::exporter::find(ws, package, opts, required)? else {
@@ -276,9 +279,9 @@ fn routes(
         version: export::VERSION,
         ssg: ssg.clone(),
         ssr: ssr.clone(),
-        origin: site.map(|s| s.origin),
+        origin: site.as_ref().map(|s| s.origin.clone()),
         assets_dir: generated.path().to_str().map(str::to_owned),
-        trailing_slash: false,
+        trailing_slash: site.as_ref().is_some_and(|s| s.trailing_slash),
     };
     match exporter.run(package, &request, stage)? {
         None if required => Err(needs_exporter()),
@@ -290,6 +293,7 @@ fn routes(
                 routes,
                 result: None,
                 assets: Vec::new(),
+                not_found: None,
             })
         }
         Some(Answer::V2(result)) => {
@@ -342,10 +346,29 @@ fn routes(
                 }
             }
             let assets = generated_assets(&result, generated.path(), stage)?;
+            // Hydrated unless the app made it static: the client draws the
+            // same not-found screen at any unknown address.
+            let not_found = match result.pages.iter().find(|p| p.path.is_none()) {
+                Some(page) => {
+                    let delivery = match result.not_found {
+                        Delivery::Static => Delivery::Static,
+                        _ => Delivery::Hydrate,
+                    };
+                    Some(pages::document(
+                        shell,
+                        page,
+                        delivery,
+                        listed.as_deref(),
+                        result.stylesheet.as_deref(),
+                    )?)
+                }
+                None => None,
+            };
             Ok(Exported {
                 routes: out,
                 result: Some(result),
                 assets,
+                not_found,
             })
         }
     }
@@ -561,8 +584,9 @@ pub fn build_production(
     }
     let Exported {
         routes,
-        result: _exported,
+        result: exported,
         assets: generated,
+        not_found,
     } = routes(ws, package, opts, stage.path(), &shell, &id)?;
     // Checked before anything is written.
     crate::public::check(
@@ -617,7 +641,35 @@ pub fn build_production(
         index.map_or(shell.as_bytes(), |b| b.as_ref()),
     )?;
     atomic_file(&dir.join("serge-bundle.json"), &json)?;
-    Ok(Bundle { dir })
+    let site = match (crate::site::site(package)?, exported) {
+        (Some(site), Some(result)) => {
+            let out = opts
+                .site_dir
+                .clone()
+                .unwrap_or_else(|| ws.target_dir.join("serge-site").join(&package.name));
+            let not_found =
+                not_found.ok_or_else(|| failed("the app exported no not-found page"))?;
+            let files = crate::static_site::files(&crate::static_site::Input {
+                package: &package.name,
+                site: &site,
+                bundle: &checked,
+                result: &result,
+                not_found: &not_found,
+                public: &public,
+            })?;
+            crate::static_site::write(&out, &files)?;
+            Some(out)
+        }
+        (Some(_), None) => {
+            eprintln!(
+                "hyve-serge: `{}` answers page export v1 (an older serge), which has no per-page head, status or redirects; the bundle is built, the static site is not",
+                package.name
+            );
+            None
+        }
+        (None, _) => None,
+    };
+    Ok(Bundle { dir, site })
 }
 
 #[cfg(test)]
