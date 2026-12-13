@@ -68,6 +68,14 @@ pub(crate) fn find(
     else {
         return Ok(None);
     };
+    // Building the library for this computer is only worth it for an app
+    // that needs its pages exported or whose sources call
+    // `serge::exporter!`. Any other web app (such as one made from a
+    // template of serge 0.1.4) ships the shell at `/` as before, without
+    // compiling its library, and maybe a native stack, for nothing.
+    if !required && !calls_exporter(&package.dir) {
+        return Ok(None);
+    }
     let mut cmd = cargo(ws, package, opts);
     cmd.arg("--lib");
     if !cmd.status().map_err(failed)?.success() {
@@ -93,6 +101,29 @@ pub(crate) fn find(
         dylib: profile_dir(ws, opts).join(file),
         host: host.clone(),
     }))
+}
+
+/// Whether a Rust source in the package folder `dir` mentions
+/// `exporter!`, wherever its library's sources are (`[lib] path`). Build
+/// output (`target`) and folders whose names start with `.` are not read.
+fn calls_exporter(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name != "target" && !name.starts_with('.') && calls_exporter(&path)
+            }
+            Ok(t) if t.is_file() && path.extension().is_some_and(|e| e == "rs") => {
+                std::fs::read_to_string(&path).is_ok_and(|s| s.contains("exporter!"))
+            }
+            _ => false,
+        }
+    })
 }
 
 fn cargo(ws: &Workspace, package: &Package, opts: &BuildOptions) -> Command {
@@ -289,6 +320,28 @@ pub(crate) mod tests {
 else
   printf '[["/",false],["/docs/{page}",false],["/admin",true]]' > "$SERGE_EXPORT_OUTPUT"
 fi"#;
+
+    #[test]
+    fn only_an_app_that_calls_the_macro_has_its_library_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src/pages");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(dir.path().join("src/lib.rs"), "pub fn app() {}\n").unwrap();
+        for skipped in ["target/debug/build", ".git"] {
+            let d = dir.path().join(skipped);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("out.rs"), "serge::exporter!(app);\n").unwrap();
+        }
+        assert!(!calls_exporter(dir.path()));
+        std::fs::write(src.join("export.rs"), "serge::exporter!(crate::app);\n").unwrap();
+        assert!(calls_exporter(dir.path()));
+        assert!(!calls_exporter(&dir.path().join("missing")));
+        // A library outside `src/` (`[lib] path = "web/lib.rs"`).
+        let other = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(other.path().join("web")).unwrap();
+        std::fs::write(other.path().join("web/lib.rs"), "serge::exporter!(app);\n").unwrap();
+        assert!(calls_exporter(other.path()));
+    }
 
     #[test]
     fn an_app_on_an_older_serge_is_read_as_export_v1() {
