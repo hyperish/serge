@@ -348,7 +348,7 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 - 같은 빌드에서 번들을 검증한 뒤 돕니다.
 - 입력은 검증된 번들(`VerifiedBundle`), export v2 결과(경로별 head·상태·canonical·noindex·리다이렉트, §3.3), 앱의 `public/`(§3.5), `site.origin`(§3.4)입니다.
 - export v1만 말하는 앱에는 정적 export를 내지 않고 그 이유(head·상태·리다이렉트가 없음)를 알립니다. 번들은 지금처럼 냅니다.
-- 번들 폴더에는 이전 빌드의 `pages/<buildId>/`가 남으므로(빌더가 지우지 않음), 출력은 빈 폴더에 새로 씁니다. 폴더의 자리는 M1에서 정합니다.
+- 번들 폴더에는 이전 빌드의 `pages/<buildId>/`가 남으므로(빌더가 지우지 않음), 출력은 빈 폴더에 새로 씁니다. 폴더의 자리는 `target/serge-site/<패키지>`이고, `hyve-serge build --site-out <폴더>`로 바꿉니다(제안, 2026-12-14). 번들의 자리(`target/serge/<패키지>`, `--out`)와 따로입니다.
 - 앱의 `[package.metadata.serge]`에 `site`가 있으면 `hyve build`가 번들과 함께 이 폴더를 내고, `wrangler pages deploy <dir>` 한 줄을 알립니다(`hyve/docs/01-dx-and-dsl.md`의 "정적 사이트").
 
 **파일.**
@@ -369,7 +369,7 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
   - `/assets/*`는 `Cache-Control: public, max-age=31536000, immutable`로 §3의 캐시와 같습니다.
   - HTML과 `/pagefind/*`(검색 색인)는 매번 다시 확인하게 합니다(`no-cache`).
 - **CSP**: 모든 경로에 붙입니다.
-  - CSP는 `serge-web-ssr`의 상수 하나로 두고, orbic `SergeHost`도 그 상수를 씁니다. 지금은 orbic에만 있습니다(orbic 693e6b1, `crates/orbic-adapter-serge/src/lib.rs:28`).
+  - CSP는 `serge-web-ssr`의 상수 하나(`CONTENT_SECURITY_POLICY`)로 두고, orbic `SergeHost`도 그 상수를 씁니다. 2026-12-14에 serge에 상수를 두었고, orbic은 아직 같은 값을 자기 상수로 씁니다(orbic 693e6b1, `crates/orbic-adapter-serge/src/lib.rs:28`). orbic이 serge의 상수를 쓰도록 바꾸는 것은 orbic 쪽 일입니다.
   - 공개 때 분석을 두지 않으므로(확정, 2026-12-08) 외부 출처를 허용하지 않습니다. 나중에 분석을 더하면 CSP 허용과 개인정보 안내를 함께 바꿉니다.
   - 덮어쓴 속성의 inline 스타일이 남으므로 `style-src`의 `'unsafe-inline'`은 그대로입니다. style 속성 없는 엄격한 CSP는 이번 단계에 넣지 않습니다.
   - Cloudflare zone이 HTML을 고치는 기능(Rocket Loader, 이메일 난독화, 자동 분석 비컨)은 꺼 둡니다. 켜 두면 이 CSP에 없는 스크립트가 들어갑니다.
@@ -393,10 +393,15 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 - `static` 페이지는 wasm을 받지 않습니다. 다만 배포 직전에 열린 페이지가 나중에 불러오는 이미지(`Image`의 기본 `loading: Loading::Lazy`)는 내용이 바뀌어 해시 URL이 달라졌으면 받지 못합니다. 새로 고치면 회복됩니다.
 - 배포 직전에 열린 `hydrate` 페이지가 사라진 에셋을 받지 못하면, SSG HTML은 그대로 보이되 wasm이 바뀌었으면 상호작용이 없고, 내용이 바뀐 lazy 이미지는 `static` 페이지처럼 받지 못합니다. 새로 고치면 회복됩니다.
 
-**지금 코드 (41dea66)**: 정적 export 어댑터는 없습니다.
-- SSG 페이지는 `pages/<buildId>/<n>.html`로만 나오고(`crates/serge-web-dev/src/production.rs:296-321`), URL과 파일의 대응은 `serge-bundle.json`에만 있습니다. `/`만 `index.html`로 복사합니다(같은 파일 471-480). 그래서 여러 페이지 사이트는 지금 orbic `SergeHost` 없이 서빙할 수 없습니다.
-- 프로덕션 빌드는 에셋, 페이지, `index.html`, `serge-bundle.json`만 쓰고(같은 파일 459-481), sitemap·robots·404·`_headers`·`_redirects`를 쓰는 코드는 없습니다.
-- CSP·캐시 헤더·가드는 `SergeHost`가 요청 때 붙입니다.
+**지금 코드 (2026-12-14)**: 위 표대로 구현했습니다(`crates/serge-web-dev/src/static_site.rs`). `site`가 있는 앱의 `hyve-serge build`가 번들을 검증하고 설치한 뒤 이 폴더를 쓰고, 폴더와 `wrangler pages deploy <폴더>` 줄을 알립니다.
+- 끝 슬래시 변형은 `site = { origin = "..", trailing_slash = true }`로 고릅니다(제안, 2026-12-14). 기본은 `false`이고, 고르면 파일·canonical·sitemap·`_redirects`의 대상이 함께 바뀝니다. 위 #5 fixture의 결과로 정합니다(`04-open-questions.md` #5).
+- 라우트 HTML의 경로는 마디마다 ASCII 영숫자와 `-._~`만 쓰고, 마지막 마디에 확장자를 둘 수 없습니다(그런 파일은 `public/`에 둠). 어기면 export가 실패합니다.
+- `404.html`은 not-found 화면을 `static`으로 정했으면 모듈 스크립트 없이, 아니면(`csr`·`hydrate`, 앱이 정하지 않았으면 serge의 화면을 `static`으로) 하이드레이션하는 페이지로 씁니다. 클라이언트도 모르는 주소에 같은 화면을 그리기 때문입니다. noindex 태그를 갖고 canonical은 없습니다.
+- `_redirects`의 옛 경로는 `/`로 시작하는 평범한 경로여야 하고(`*`·`:` 없음), 사이트의 페이지 주소와 겹치면 export가 실패합니다. Pages는 파일이 있어도 리다이렉트를 먼저 따르므로 그 페이지가 가려지기 때문입니다. 같은 옛 경로를 두 페이지가 쓰거나 2,000줄을 넘어도 실패합니다.
+- `_headers`는 `/*`에 `Cache-Control: no-cache`와 CSP를, 그 뒤의 `/assets/*`에 `! Cache-Control`과 immutable을 둡니다. Pages는 같은 헤더를 정한 규칙이 여럿이면 값을 쉼표로 잇고, `! 이름`은 앞의 규칙이 붙인 헤더를 뗍니다(2026-12-14, Pages `_headers` 문서). 그리고 `*.pages.dev`의 두 절대 URL 규칙에 `X-Robots-Tag: noindex`를 둡니다. 첫 줄의 주석은 이 도구가 쓴 폴더라는 표시이고, 비어 있지 않은 폴더는 그 표시가 있을 때만 바꿔 씁니다. 새 폴더는 옆에 만든 뒤 바꿔 넣어, 실패한 export가 이전 폴더를 남깁니다. 파일은 `0644`, 폴더는 `0755`입니다.
+- export v1 앱(이전 serge)에는 이유를 알리고 번들만 냅니다.
+- 시험: `static_site.rs`의 단위 시험, `apps/serge-cli/tests/site.rs`의 `the_build_writes_a_static_site_folder`, 그리고 CI의 `apps/serge-site/tests/static_site.py`. 마지막 것은 폴더를 Pages 문서대로 답하는 로컬 서버(`_redirects`, `_headers`의 순서와 `!`, `/x.html`·`/x/index.html`의 리다이렉트, `404.html`)로 띄우고 Chrome에서 봅니다. `static` 페이지에 모듈 스크립트가 없고 그 사이의 링크가 문서 이동인지, `hydrate` 페이지가 하이드레이션 전의 노드·`#serge-root` 텍스트·`<title>`을 그대로 둔 채 입력에 답하는지, 404, 그리고 CSP 위반을 포함한 콘솔 오류가 없는지입니다. 실제 Pages의 답은 #5 fixture가 확인합니다.
+- 41dea66에는 이 어댑터가 없었습니다. SSG 페이지는 `pages/<buildId>/<n>.html`로만 나오고 URL 대응은 `serge-bundle.json`에만 있어, 여러 페이지 사이트를 orbic `SergeHost` 없이 서빙할 수 없었습니다.
 - §3 마운트의 "에셋이 사라지면 한 번 다시 로드"는 클라이언트에 아직 없습니다. 셸의 부트스트랩(`crates/serge-web-dev/src/bundle.rs:39-42`)에 실패 처리가 없고, `serge-web-dom`에도 그런 코드가 없습니다.
 
 <a id="webview-v1"></a>
