@@ -5648,7 +5648,9 @@ name = "serge-web-dev"
 version = "0.1.4"
 dependencies = [
  "hyve",
+ "libloading",
  "serde_json",
+ "serge-router",
  "serge-web-ssr",
  "sha2 0.11.1",
  "tempfile",

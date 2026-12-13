@@ -17,6 +17,12 @@ pub struct BuildOptions {
     pub features: Vec<String>,
     /// Where to write the bundle (default `target/serge/<package>`).
     pub out_dir: Option<PathBuf>,
+    /// An executable that loads an app's library exporter
+    /// (`serge::exporter!`) when run as `<it> __serge-export <library>
+    /// <request> <output>` ([`crate::run_library_exporter`]); `hyve-serge`
+    /// passes itself. Without one, an app needs an `export` executable to
+    /// export its pages.
+    pub export_host: Option<PathBuf>,
 }
 
 /// A built bundle.
