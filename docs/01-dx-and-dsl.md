@@ -52,6 +52,14 @@
 - `RequireAuth`가 읽는 것은 `serge-router`가 정의하는 `AuthState`(인증 여부를 담은 시그널)입니다. 앱이 루트에서 `.provide()`로 제공하고 로그인·로그아웃 때 갱신합니다. 제공하지 않고 `RequireAuth`를 쓰면 조립 시점 오류입니다. 화면 가드는 진입을 막거나 이동시킬 뿐이며, 서버의 권한 검사를 대신하지 않습니다.
 - **구현 세부 (제안, 2026-11-25)**: 전송은 타입으로 찾는 `.provide()` 대신 `.transport(Arc<dyn Transport>)`로 제공합니다(`hyve_api::provide_transport`와 같음). `.layout(|screen| ui! { .. })`는 모든 화면을 감싸는 틀(내비게이션 바 등)을 마운트 때 한 번 만들고, `location()`은 현재 주소를 추적되는 값으로 돌려줍니다. 조립 오류(라우트 중복, 잘못된 자리표시자, `AuthState` 없는 `RequireAuth`, 라우트도 `.root()`도 없음)는 `.assemble()`이 모아서 돌려주고 `.run()`은 그 목록으로 멈춥니다. 시작 경로·`.provide()`·기능 스코프 수명은 `04-open-questions.md` 결정 #3을 따릅니다.
 - **not-found 화면 (제안, 2026-12-14)**: `.not_found(Component)`는 맞는 라우트가 없는 주소에 그릴 화면입니다. 클라이언트 라우터가 그 주소에 그것을 그리고, 서버 렌더와 export는 상태 404로 렌더합니다(`03-adapters-and-pipeline.md` §3.5). 앱 스코프에서 돌고 `.layout(..)` 안에 놓입니다. 두지 않으면 serge의 "Page not found" 화면이 그 자리에 섭니다(2026-12-08까지는 `No screen for {path}`).
+- **전달 방식과 경로 나열 (제안, 2026-12-14)**: 라우트를 더하는 메서드가 전달 방식(`03-adapters-and-pipeline.md` §3.2)을 정합니다.
+  - `.route(path, C)`는 지금처럼 `csr`이고, `.hydrate_route(path, C)`는 `hydrate`, `.static_route(path, C)`는 `static`입니다.
+  - 파라미터가 있는 `static`·`hydrate` 라우트는 바로 뒤에 `.paths(|| [..])`로 경로를 나열합니다(`.static_route("/docs/{page}", Doc).paths(|| ["/docs/install"])`). 나열 함수는 빌드 때만 돌고 wasm 빌드에는 들어가지 않습니다. 라우트 없이 쓰거나 `csr` 라우트 뒤에 쓰면 조립 오류입니다.
+  - wasm 빌드에서 `.static_route`와 `.static_not_found`는 컴포넌트를 받기만 하고 버리므로, 그 컴포넌트와 그것만 쓰는 코드는 wasm에 링크되지 않습니다.
+  - not-found 화면도 같습니다. `.not_found(C)`는 `csr`, `.hydrate_not_found(C)`는 `hydrate`, `.static_not_found(C)`는 `static`입니다.
+- **웹 전용 앱의 export (제안, 2026-12-14)**: 빌드가 페이지를 얻을 실행 파일이 없는 앱은 라이브러리에 `serge::exporter!(app);`(앱을 만드는 함수 이름)을 둡니다. 빌더가 그 라이브러리를 호스트용으로 빌드해 페이지를 export합니다(`03-adapters-and-pipeline.md` §3.3). 웹 빌드에 필요한 `crate-type = ["cdylib", "rlib"]` 그대로입니다. `[package.metadata.serge] export = "<실행 파일>"`도 지금처럼 씁니다.
+  - 그 호스트 빌드가 창·GPU 스택을 끌어오지 않도록, `serge`의 네이티브 창·렌더러·헤드리스 테스트(`serge::desktop`, `serge::testing` 등)는 기본 켜짐 피처 `native`에 있습니다. 웹 전용 앱은 `serge = { version = "..", default-features = false }`로 씁니다. 그런 빌드에서 `.run()`을 네이티브로 실행하면 오류로 끝납니다.
+  - export 중에 만든 파일은 `serge::export_asset(name, bytes)`로 내고, 돌려받은 URL(`/assets/<sha256>/<name>`)을 페이지에 씁니다. 빌드 밖(하이드레이션하는 브라우저, 네이티브 창)에서는 같은 URL만 계산합니다.
 
 ### 구현 규칙 (제안, 2026-11-25)
 

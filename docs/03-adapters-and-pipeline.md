@@ -214,7 +214,7 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 - 공개 때 분석은 두지 않습니다.
 - 사이트는 영어가 먼저이고, 한국어는 나중에 `/ko/`로 둡니다.
 
-그 밖의 설계는 모두 제안이고 아직 구현되지 않았습니다. 단계와 순서는 [`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)에 있습니다.
+그 밖의 설계는 모두 제안이고, 구현한 부분은 각 절의 "지금 코드"에 적습니다. 단계와 순서는 [`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)에 있습니다.
 
 **전달 방식.** 라우트마다 브라우저에 무엇을 보낼지 정합니다.
 
@@ -225,7 +225,7 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 | `csr` | 앱 셸을 보내고, 클라이언트에서만 그립니다. | `csr` |
 
 - 번들 계약(§3의 v1)은 바꾸지 않습니다. `static`과 `hydrate`는 페이지 HTML에 모듈 스크립트가 있는지만 다르므로, 매니페스트는 둘을 구분하지 않고 orbic은 지금처럼 파일을 그대로 서빙합니다.
-- `static` 라우트의 컴포넌트와 내용은 wasm에 들어가지 않습니다. 같은 앱 크레이트를 `wasm32`로도 빌드하므로, `static` 라우트는 wasm 빌드의 라우터에 등록하지 않아 그 컴포넌트가 링크되지 않게 합니다. 방법은 아래 선언 API와 함께 정하고, CI의 wasm 크기 예산이 확인합니다. 클라이언트 라우터는 `static` 라우트를 그리지 않으므로, 그 경로로 가는 링크는 브라우저 이동입니다([링크 활성화](#link-activation)). 그래서 `static` 페이지를 더해도 wasm 바이트는 같습니다. `static` 페이지 사이를 오가는 것도 모두 브라우저 이동이라, 런타임의 스크롤·제목·포커스 처리가 필요 없습니다.
+- `static` 라우트의 컴포넌트와 내용은 wasm에 들어가지 않습니다. 같은 앱 크레이트를 `wasm32`로도 빌드하므로, `static` 라우트는 wasm 빌드의 라우터에 등록하지 않아 그 컴포넌트가 링크되지 않게 합니다. 선언 메서드가 wasm 빌드에서 컴포넌트를 버리는 방법이고(`01-dx-and-dsl.md` "전달 방식과 경로 나열"), CI는 `static` 페이지만 그리는 문구가 `app_bg.wasm`에 없는지 봅니다(아래 "지금 코드"). wasm 크기 예산은 아직 없습니다. 클라이언트 라우터는 `static` 라우트를 그리지 않으므로, 그 경로로 가는 링크는 브라우저 이동입니다([링크 활성화](#link-activation)). 그래서 `static` 페이지를 더해도 wasm 바이트는 같습니다. `static` 페이지 사이를 오가는 것도 모두 브라우저 이동이라, 런타임의 스크롤·제목·포커스 처리가 필요 없습니다.
 - 사이트에서는 홈, 제품, 문서, 벤치마크, 404를 `static`으로, `/search`만 `hydrate`로 둡니다.
 
 **경로 나열.** `static`·`hydrate` 라우트의 구체 경로는 앱 코드가 나열합니다.
@@ -233,15 +233,20 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 - 파라미터가 있는 공개 라우트(`/docs/{section}/{page}`)는 경로 목록을 내는 함수를 함께 선언해야 합니다. 나열하지 않은 파라미터 라우트를 `static`·`hydrate`로 두면 빌드가 실패합니다.
 - 가드가 있는 라우트는 지금처럼 SSG로 낼 수 없습니다(`crates/serge-web-dev/src/production.rs:300-304`).
 - `static`·`hydrate` 라우트는 나열한 경로만 `ssg`로 내고, 패턴 자체의 `csr` 폴백은 내지 않습니다. 나열 밖의 경로는 not-found(§3.5)입니다. 지금 빌더는 패턴과 같은 경로가 목록에 없으면 그 패턴을 `csr`(또는 `ssr`)로도 냅니다(`crates/serge-web-dev/src/production.rs:326-338`).
-- 경로 목록과 방식은 export 프로토콜 v2(§3.3)로 빌더에 갑니다. 라우트에 방식과 경로 목록을 적는 선언 API의 이름과 모양은 아직 정하지 않았고, 정하면 `01-dx-and-dsl.md`에 적습니다.
-- 파라미터가 있는 `hydrate` 라우트의 나열한 경로(코드의 나열이든 Cargo `ssg` 목록이든)는 클라이언트 라우터도 압니다. 링크 활성화(§1.1)와 not-found(§3.5)가 그 패턴에서는 나열한 경로만 맞는 것으로 보기 때문입니다. 빌더가 그 목록을 페이지에 실어 wasm에 넘기는 방법은 선언 API와 함께 정합니다.
+- 경로 목록과 방식은 export 프로토콜 v2(§3.3)로 빌더에 갑니다. 선언 API는 `.static_route`·`.hydrate_route`·`.paths(..)`입니다(제안, 2026-12-14, `01-dx-and-dsl.md` "전달 방식과 경로 나열").
+- 파라미터가 있는 `hydrate` 라우트의 나열한 경로(코드의 나열이든 Cargo `ssg` 목록이든)는 클라이언트 라우터도 압니다. 링크 활성화(§1.1)와 not-found(§3.5)가 그 패턴에서는 나열한 경로만 맞는 것으로 보기 때문입니다. 빌더는 그 목록을 패턴별 JSON 객체(`{"/blog/{post}": ["/blog/a"]}`)로 `<script type="application/json" id="serge-listed">` 데이터 블록에 담아 하이드레이션하는 페이지와 앱 셸의 `<head>`에 넣고(`<`는 `\u003c`), wasm은 마운트 전에 그것을 읽습니다(제안, 2026-12-14). 블록이 없는 개발 서버에서는 패턴의 모든 경로가 맞습니다.
 
 **기본값과 Cargo 목록.** 전달 방식을 적지 않은 라우트는 지금처럼 `csr`입니다. §3.1 바로 앞 문단의 Cargo `ssg`·`ssr` 목록은 덮어쓰기로 남습니다.
 - `ssg`에 적은 경로는 그 패턴에 대해 코드의 나열을 대신합니다. 방식을 적지 않은 라우트라면 `hydrate`가 됩니다(지금의 `ssg`와 같되, 패턴의 `csr` 폴백은 내지 않음).
 - `ssr`은 세 전달 방식과 따로 두는 덮어쓰기입니다. 여기 적은 패턴은 지금처럼 orbic이 요청 때 렌더하고(번들 v1의 `ssr`), 코드에서 정한 방식을 덮습니다. 같은 패턴의 경로를 `ssg`에도 적으면 지금처럼 빌드가 실패합니다(`crates/serge-web-dev/src/production.rs:300-304`). 정적 export는 `ssr` 라우트를 거절합니다(§3.6). 단 코드에서 `static`으로 정한 패턴을 `ssr`에 적으면 빌드가 실패합니다. `static` 라우트는 wasm 라우터에 없어(위 "전달 방식") 하이드레이션할 수 없기 때문입니다.
 - 그래서 패턴과 같은 경로만 적은 지금의 앱(플레이그라운드의 `ssg = ["/"]`, `apps/serge-playground/Cargo.toml:67`)은 그대로 빌드되고 결과도 같습니다. 파라미터 패턴의 경로 일부만 적은 앱은 달라집니다. 지금은 나열하지 않은 경로를 그 패턴의 `csr` 폴백이 그리지만, 이 규칙에서는 not-found가 됩니다. 그런 패턴은 경로를 모두 나열하거나 `csr`로 둡니다.
 
-**지금 코드 (41dea66)**: 전달 방식과 코드의 경로 나열은 없습니다. SSG 경로는 Cargo 메타데이터의 문자열 목록뿐이고(`crates/serge-web-dev/src/production.rs:206-220, 254-255`), 목록의 경로는 SSG가 됩니다. 패턴과 같은 경로가 목록에 없는 패턴은 Cargo `ssr` 목록에 있으면 SSR, 아니면 CSR이 되고, 그 아래 경로를 나열해 SSG로 낸 패턴도 CSR로 함께 나갑니다(같은 파일 326-338). 모든 SSG 페이지는 같은 셸에 들어가므로 모듈 스크립트를 싣습니다(같은 파일 307-320).
+**지금 코드 (2026-12-14)**: 위대로 구현했습니다.
+- 라우트는 `serge_router::Delivery`(`Static`·`Hydrate`·`Csr`)와 나열 함수를 가집니다(`crates/serge-router/src/lib.rs`의 `UiFeature::static_route`·`hydrate_route`·`paths`). wasm 빌드에서는 `static_route`·`static_not_found`가 컴포넌트를 버리고 `paths`가 나열 함수를 버립니다.
+- 규칙(나열 없는 파라미터 패턴, 가드, `static`+`ssr`, 같은 패턴의 `ssr`+`ssg`, 패턴에 맞지 않거나 앞 라우트가 가로채거나 두 번 나열한 경로, Cargo `ssg`가 `csr` 라우트를 `hydrate`로 바꿈)은 앱 쪽 export가 한곳에서 검사합니다(`crates/serge-web-ssr/src/export.rs`의 `plan`).
+- 빌더는 나열한 경로마다 번들 v1의 `ssg` 라우트를 쓰고, 패턴의 `csr` 폴백은 내지 않습니다. `static` 페이지에서는 모듈 스크립트를 모두 빼고 `data-serge-prerendered` 표시도 두지 않으며, `hydrate` 페이지는 지금처럼 모듈 스크립트와 그 표시를 둡니다(`crates/serge-web-dev/src/production.rs`의 `routes`, `pages.rs`). `serge-listed` 블록도 `pages.rs`가 쓰고, wasm은 `serge_web_dom::run`에서 읽습니다(`crates/serge-web-dom/src/lib.rs`의 `apply_listed_paths`).
+- 사이트 fixture(`apps/serge-site`)가 이 모양이고, `apps/serge-cli/tests/site.rs`는 그 빌드에서 `static` 페이지에 모듈 스크립트가 없고 `static` 문서만 그리는 문구가 `app_bg.wasm`에 없는지(`hydrate` 페이지의 문구는 있는지) 봅니다.
+- 41dea66까지는 SSG 경로가 Cargo 목록뿐이었고, 나열한 패턴도 CSR로 함께 나갔으며, 모든 SSG 페이지가 모듈 스크립트를 실었습니다.
 
 <a id="export-v2"></a>
 
@@ -268,6 +273,13 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
   - 빌더는 해시를 다시 계산해 맞는지 확인한 뒤 매니페스트 `assets[]`에 넣습니다(번들 v1 형식 그대로).
 - **형식**: UTF-8 JSON이고, 최상위 객체의 `version`이 `2`입니다. 타입은 양쪽이 이미 의존하는 `serge-web-ssr`에 한 번만 정의합니다.
 - **v1도 계속 읽습니다.** v1 앱은 v2 표시를 모르고 JSON 배열을 쓰므로, 빌더는 그것을 보고 v1 방식(경로마다 프로세스, head·상태 없음)으로 돌아갑니다. 미리 빌드해 배포한 새 `hyve-serge`가 이전 serge에 고정된 앱도 빌드해야 하기 때문입니다.
+
+**지금 코드 (2026-12-14)**: v2를 구현했고, 빌더는 v1도 읽습니다.
+- 타입과 상수는 `crates/serge-web-ssr/src/export.rs`에 있습니다. 요청(`ExportRequest`: `version`, `ssg`, `ssr`, `origin`, `assetsDir`, `trailingSlash`)은 파일로 쓰고 그 경로를 `SERGE_EXPORT_REQUEST`로, 결과 파일 경로는 v1처럼 `SERGE_EXPORT_OUTPUT`으로 줍니다. 결과(`ExportResult`)는 `version`, `routes`(패턴, 가드, 전달 방식, `ssr` 여부, 경로), `notFound`(not-found 화면의 전달 방식), `pages`, `assets`입니다. 페이지마다 경로(not-found는 없음), 상태, 제목, head, canonical, noindex, HTML, `redirectFrom`이 있습니다. head와 `redirectFrom`은 head API(§3.4)가 들어올 때까지 비어 있고, 제목은 `SergeApp::title`입니다.
+- 앱 쪽은 `crates/serge/src/export.rs`입니다. 요청이 있으면 v2로, 없으면 v1(경로 목록, 또는 `SERGE_EXPORT_PATH` 한 경로의 HTML)로 답합니다. 에셋 채널은 `serge::export_asset`이고, 앱은 요청의 폴더에 `<sha256>-<이름>`으로 씁니다.
+- 실행 파일 없이 라이브러리로 export하는 길이 하나 더 있습니다(`01-dx-and-dsl.md` "웹 전용 앱의 export"). `serge::exporter!`가 C 심볼 `serge_export_v2`를 정의하고, 빌더는 `cargo build -p <앱> --lib`로 만든 호스트용 라이브러리를 `hyve-serge __serge-export <라이브러리> <요청> <결과>` 자식 프로세스에서 불러(libloading) 그 심볼을 부릅니다. 앱의 패닉이나 `process::exit`가 빌더를 끝내지 않게 하려고 프로세스를 따로 둡니다. 심볼이 없으면 종료 코드 3이고, 빌더는 그 앱을 export하지 않은 앱으로 봅니다(`crates/serge-web-dev/src/exporter.rs`).
+- export가 필요한데(`ssg`·`ssr` 목록이나 `site`가 있음) 둘 다 없으면 빌드가 실패하고 `serge::exporter!`를 알려 줍니다. 필요하지 않으면 지금처럼 `/`에 앱 셸만 냅니다.
+- 결과가 JSON 배열이면 v1입니다. 빌더는 41dea66의 방식(경로마다 프로세스)으로 돌아가고, 결과는 그때와 같습니다. 다른 `version`은 거절합니다. 시험: `crates/serge/tests/export.rs`(새 앱의 v2와 v1 응답), `crates/serge-web-dev/src/exporter.rs`·`production.rs`의 시험(v1만 아는 앱을 흉내 낸 스크립트).
 
 <a id="page-head"></a>
 
