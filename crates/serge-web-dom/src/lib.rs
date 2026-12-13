@@ -29,8 +29,9 @@ use std::rc::Rc;
 use hyve::Scope;
 use hyve::state::{Signal, effect, on_cleanup, untrack};
 use serge_core::paint::track_frame_sources;
+use serge_core::shape::{input_attribute, number_attribute, progress_fill_style};
 use serge_core::{
-    Attr, AttrValue, Element, Handler, Kind, Node, PaintCtx, Prop, Rect, Site, View, Widget,
+    Attr, AttrValue, Element, Handler, Kind, Node, PaintCtx, Part, Prop, Rect, Site, View, Widget,
 };
 use serge_style::Theme;
 use wasm_bindgen::JsCast;
@@ -469,71 +470,70 @@ fn listen(
     });
 }
 
-fn fmt_num(v: f32) -> String {
-    format!("{v}")
-}
-
-/// A new element for `kind` with its fixed structure (tag, class, the
-/// checkbox's input and label, the progress fill, input types).
+/// A new element for `kind` with its fixed structure ([`Kind::shape`]: tag,
+/// class, fixed attributes and inner elements).
 fn create(cx: &Ctx, kind: Kind) -> web_sys::Element {
     let (c, k) = cx.counts.get();
     cx.counts.set((c + 1, k));
-    let (tag_name, class) = kind.html();
-    let el = cx.doc.create_element(tag_name).expect("create element");
-    let _ = el.set_attribute("class", class);
-    match kind {
-        Kind::Slider => {
-            let i: &HtmlInputElement = el.unchecked_ref();
-            i.set_type("range");
-            i.set_step("any");
+    let shape = kind.shape();
+    let el = cx.doc.create_element(shape.tag).expect("create element");
+    let _ = el.set_attribute("class", shape.class);
+    for &(name, value) in shape.attrs {
+        let _ = el.set_attribute(name, value);
+    }
+    for inner in shape.inner {
+        let i = cx.doc.create_element(inner.tag).expect("create element");
+        for &(name, value) in inner.attrs {
+            let _ = i.set_attribute(name, value);
         }
-        Kind::Input => el.unchecked_ref::<HtmlInputElement>().set_type("text"),
-        Kind::Checkbox => {
-            let i: HtmlInputElement = cx
-                .doc
-                .create_element("input")
-                .expect("input")
-                .unchecked_into();
-            i.set_type("checkbox");
-            let _ = el.append_child(&i);
-            let span = cx.doc.create_element("span").expect("span");
-            let _ = el.append_child(&span);
-        }
-        Kind::ProgressBar => {
-            let fill = cx.doc.create_element("div").expect("div");
-            let _ = el.append_child(&fill);
-        }
-        Kind::Button => {
-            let _ = el.set_attribute("type", "button");
-        }
-        _ => {}
+        let _ = el.append_child(&i);
     }
     el
 }
 
-/// The element that carries input state and the node text goes into.
-fn parts(
-    kind: Kind,
-    el: &web_sys::Element,
-) -> (Option<HtmlInputElement>, Option<web_sys::Element>) {
-    match kind {
-        Kind::Slider | Kind::Input => (Some(el.clone().unchecked_into()), None),
-        Kind::Checkbox => (
-            el.first_element_child().map(JsCast::unchecked_into),
-            el.last_element_child(),
-        ),
-        Kind::ProgressBar => (None, el.first_element_child()),
-        _ => (None, None),
+/// The parts of a widget's element its shape names.
+struct Parts {
+    /// The `<input>` holding value and state.
+    input: Option<HtmlInputElement>,
+    /// Where the text goes.
+    text: Option<web_sys::Element>,
+    /// The progress fill.
+    fill: Option<web_sys::Element>,
+}
+
+/// The `i`th element child of `el`.
+fn nth_element(el: &web_sys::Element, i: usize) -> Option<web_sys::Element> {
+    let mut c = el.first_element_child();
+    for _ in 0..i {
+        c = c?.next_element_sibling();
+    }
+    c
+}
+
+fn part(el: &web_sys::Element, p: Part) -> Option<web_sys::Element> {
+    match p {
+        Part::None => None,
+        Part::Element => Some(el.clone()),
+        Part::Inner(i) => nth_element(el, i),
     }
 }
 
-/// Nodes `create` puts inside an element before its children.
-fn inner_nodes(kind: Kind) -> u32 {
-    match kind {
-        Kind::Checkbox => 2,
-        Kind::ProgressBar => 1,
-        _ => 0,
+fn parts(kind: Kind, el: &web_sys::Element) -> Parts {
+    let shape = kind.shape();
+    Parts {
+        input: part(el, shape.input).map(JsCast::unchecked_into),
+        text: part(el, shape.text),
+        fill: part(el, shape.fill),
     }
+}
+
+/// Whether an element from the server has `kind`'s inner elements.
+fn has_inner(kind: Kind, el: &web_sys::Element) -> bool {
+    let inner = kind.shape().inner;
+    inner
+        .iter()
+        .enumerate()
+        .all(|(i, n)| nth_element(el, i).is_some_and(|c| c.tag_name().eq_ignore_ascii_case(n.tag)))
 }
 
 /// Whether attribute `i` is in its place's template: a source literal
@@ -572,14 +572,14 @@ fn inlined(child: &Widget, site: &Site) -> bool {
 fn skeleton(cx: &Ctx, w: &Widget, site: &Site) -> web_sys::Element {
     let el = create(cx, w.kind);
     let (_, class) = w.kind.html();
-    let (input, label) = parts(w.kind, &el);
+    let parts = parts(w.kind, &el);
     if w.style.iter().all(Prop::is_const) {
         let css = untrack(|| Widget::resolve_style(w.kind, &cx.theme, &w.style).to_css());
         let _ = el.set_attribute("style", &css);
     }
     for (i, (a, p)) in w.attrs.iter().enumerate() {
         if baked_attr(w.kind, &w.attrs, i) {
-            set_attr(w.kind, &el, input.as_ref(), label.as_ref(), *a, &p.get());
+            set_attr(&el, &parts, *a, &p.get());
         }
     }
     for (i, (name, p)) in w.web.iter().enumerate() {
@@ -621,20 +621,7 @@ fn mount_widget(
         index.and_then(|i| remaining.remove(i))
     };
     if let Some(el) = candidate {
-        let fixed = match w.kind {
-            Kind::Checkbox => {
-                el.first_element_child()
-                    .is_some_and(|n| n.tag_name() == "INPUT")
-                    && el
-                        .last_element_child()
-                        .is_some_and(|n| n.tag_name() == "SPAN")
-            }
-            Kind::ProgressBar => el
-                .first_element_child()
-                .is_some_and(|n| n.tag_name() == "DIV"),
-            _ => true,
-        };
-        if fixed {
+        if has_inner(w.kind, &el) {
             let _ = el.remove_attribute("data-serge-node");
             wire(cx, w, &el, None, view);
             insert(parent, &el, before);
@@ -683,7 +670,7 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
     } = w;
     let (_, class) = kind.html();
     let html: HtmlElement = el.clone().unchecked_into();
-    let (input, label) = parts(kind, el);
+    let parts = Rc::new(parts(kind, el));
     let cloned = site.is_some();
 
     // Style: inline declarations, recomputed when a dynamic property changes.
@@ -708,11 +695,7 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
     // Attributes.
     let text_target =
         if children.is_empty() && attrs.iter().filter(|(a, _)| *a == Attr::Text).count() == 1 {
-            match kind {
-                Kind::Checkbox => label.as_ref(),
-                Kind::Text | Kind::Button | Kind::Link => Some(el),
-                _ => None,
-            }
+            parts.text.as_ref()
         } else {
             None
         };
@@ -734,9 +717,8 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
         }
         let set = {
             let el = el.clone();
-            let input = input.clone();
-            let label = label.clone();
-            move |v: AttrValue| set_attr(kind, &el, input.as_ref(), label.as_ref(), a, &v)
+            let parts = parts.clone();
+            move |v: AttrValue| set_attr(&el, &parts, a, &v)
         };
         match p {
             Prop::Static(v) | Prop::Const(v) => set(v),
@@ -773,21 +755,21 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
         match h {
             Handler::Clicked(f) => listen(&target, "click", move |_| v.run(|| f())),
             Handler::ChangedNum(f) => {
-                let i = input.clone().expect("slider input");
+                let i = parts.input.clone().expect("slider input");
                 listen(&target, "input", move |_| {
                     let x = i.value_as_number() as f32;
                     v.run(|| f(x));
                 });
             }
             Handler::ChangedText(f) => {
-                let i = input.clone().expect("text input");
+                let i = parts.input.clone().expect("text input");
                 listen(&target, "input", move |_| {
                     let x = i.value();
                     v.run(|| f(x));
                 });
             }
             Handler::ChangedBool(f) => {
-                let i = input.clone().expect("checkbox");
+                let i = parts.input.clone().expect("checkbox");
                 let t: web_sys::EventTarget = i.clone().into();
                 listen(&t, "change", move |_| {
                     let x = i.checked();
@@ -832,7 +814,7 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
         // or an empty comment that the child is mounted before.
         Some(site) => {
             let mut slot = node.first_child();
-            for _ in 0..inner_nodes(kind) {
+            for _ in 0..kind.shape().inner.len() {
                 slot = slot.and_then(|n| n.next_sibling());
             }
             for c in children {
@@ -858,71 +840,52 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
     }
 }
 
-fn set_attr(
-    kind: Kind,
-    el: &web_sys::Element,
-    input: Option<&HtmlInputElement>,
-    label: Option<&web_sys::Element>,
-    a: Attr,
-    v: &AttrValue,
-) {
-    match (kind, a) {
-        (Kind::Checkbox, Attr::Text) => {
-            if let Some(l) = label {
-                l.set_text_content(Some(v.as_str()));
-            }
-        }
-        (Kind::Checkbox, Attr::Checked) => {
+fn set_attr(el: &web_sys::Element, parts: &Parts, a: Attr, v: &AttrValue) {
+    let input = parts.input.as_ref();
+    match a {
+        Attr::Text => parts
+            .text
+            .as_ref()
+            .unwrap_or(el)
+            .set_text_content(Some(v.as_str())),
+        Attr::Checked => {
             if let Some(i) = input {
                 i.set_checked(v.as_bool());
             }
         }
-        (Kind::ProgressBar, Attr::Value) => {
-            if let Some(fill) = label {
-                let pct = (v.as_num().clamp(0.0, 1.0) * 100.0).to_string();
-                let _ = fill.set_attribute("style", &format!("width: {pct}%"));
+        Attr::Value if parts.fill.is_some() => {
+            if let Some(fill) = &parts.fill {
+                let _ = fill.set_attribute("style", &progress_fill_style(v.as_num()));
             }
         }
-        (_, Attr::Text) => el.set_text_content(Some(v.as_str())),
-        (_, Attr::InputText) => {
+        Attr::InputText => {
             if let Some(i) = input
                 && i.value() != v.as_str()
             {
                 i.set_value(v.as_str());
             }
         }
-        (_, Attr::Placeholder) => {
+        Attr::Placeholder => {
             if let Some(i) = input {
                 i.set_placeholder(v.as_str());
             }
         }
-        (_, Attr::Value) => {
+        Attr::Value => {
             if let Some(i) = input {
-                let s = fmt_num(v.as_num());
+                let s = number_attribute(a, v.as_num());
                 if i.value() != s {
                     i.set_value(&s);
                 }
             }
         }
-        (_, Attr::Min) => {
-            if let Some(i) = input {
-                i.set_min(&fmt_num(v.as_num()));
-            }
-        }
-        (_, Attr::Max) => {
-            if let Some(i) = input {
-                i.set_max(&fmt_num(v.as_num()));
-            }
-        }
-        (_, Attr::Step) => {
-            if let Some(i) = input {
-                let s = v.as_num();
-                i.set_step(&if s > 0.0 { fmt_num(s) } else { "any".into() });
+        Attr::Min | Attr::Max | Attr::Step => {
+            if let (Some(i), Some(name)) = (input, input_attribute(a)) {
+                let _ = i.set_attribute(name, &number_attribute(a, v.as_num()));
             }
         }
         // The same decision server rendering made for an adopted element; a
         // rejected target also removes an earlier, accepted one.
-        (_, Attr::Href) => match serge_core::link_href(v.as_str()) {
+        Attr::Href => match serge_core::link_href(v.as_str()) {
             Some(href) => {
                 let _ = el.set_attribute("href", &href);
             }
@@ -930,14 +893,13 @@ fn set_attr(
                 let _ = el.remove_attribute("href");
             }
         },
-        (_, Attr::Disabled) => {
+        Attr::Disabled => {
             if v.as_bool() {
                 let _ = el.set_attribute("disabled", "");
             } else {
                 let _ = el.remove_attribute("disabled");
             }
         }
-        (_, Attr::Checked) => {}
     }
 }
 

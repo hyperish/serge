@@ -1,9 +1,9 @@
 use hyve::Scope;
+use serge_core::shape::{input_attribute, number_attribute, progress_fill_style};
 use serge_core::{
-    Attr, Element, Executor, Handler, Kind, LocalFuture, Node, TaskHandle, View, Widget,
+    Attr, Element, Executor, Handler, Kind, LocalFuture, Node, Part, TaskHandle, View, Widget,
     style::Theme,
 };
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// Escapes an HTML text node or quoted attribute.
@@ -77,89 +77,122 @@ fn render(node: Node, view: &View, theme: &Theme, out: &mut String) {
     }
 }
 
-fn attribute(out: &mut String, k: &str, v: &str) {
-    out.push(' ');
-    out.push_str(k);
-    out.push_str("=\"");
-    out.push_str(&escape_html(v));
-    out.push('"');
+/// Attributes in the order a DOM gets them: setting a name that is there
+/// keeps its place, so the markup matches what the browser serializes.
+#[derive(Default)]
+struct Attributes(Vec<(&'static str, String)>);
+
+impl Attributes {
+    fn of(fixed: &[(&'static str, &'static str)]) -> Attributes {
+        Attributes(fixed.iter().map(|&(k, v)| (k, v.to_owned())).collect())
+    }
+
+    fn set(&mut self, name: &'static str, value: String) {
+        match self.0.iter_mut().find(|(k, _)| *k == name) {
+            Some(entry) => entry.1 = value,
+            None => self.0.push((name, value)),
+        }
+    }
+
+    fn remove(&mut self, name: &str) {
+        self.0.retain(|(k, _)| *k != name);
+    }
+
+    fn write(&self, out: &mut String) {
+        for (k, v) in &self.0 {
+            out.push(' ');
+            out.push_str(k);
+            out.push_str("=\"");
+            out.push_str(&escape_html(v));
+            out.push('"');
+        }
+    }
+}
+
+/// The attributes of `part`: the widget's element or one of its inner
+/// elements.
+fn part<'a>(
+    element: &'a mut Attributes,
+    inner: &'a mut [Attributes],
+    part: Part,
+) -> Option<&'a mut Attributes> {
+    match part {
+        Part::None => None,
+        Part::Element => Some(element),
+        Part::Inner(i) => inner.get_mut(i),
+    }
 }
 
 fn render_widget(w: Widget, view: &View, theme: &Theme, out: &mut String) {
-    let (tag, class) = w.kind.html();
-    let mut attributes = BTreeMap::new();
-    attributes.insert("data-serge-node", class.to_owned());
-    attributes.insert("class", class.to_owned());
-    attributes.insert(
+    let shape = w.kind.shape();
+    let mut attributes = Attributes::default();
+    attributes.set("class", shape.class.to_owned());
+    for &(k, v) in shape.attrs {
+        attributes.set(k, v.to_owned());
+    }
+    attributes.set(
         "style",
         Widget::resolve_style(w.kind, theme, &w.style).to_css(),
     );
-    match w.kind {
-        Kind::Canvas => {
-            if let Some(viewport) = w.handlers.iter().find_map(|handler| match handler {
-                Handler::Viewport(viewport) => Some(viewport),
-                _ => None,
-            }) {
-                attributes.insert("role", "img".into());
-                attributes.insert("aria-label", viewport.label().into());
-                attributes.insert("tabindex", "0".into());
-            }
-        }
-        Kind::Slider => {
-            attributes.insert("type", "range".into());
-        }
-        Kind::Input => {
-            attributes.insert("type", "text".into());
-        }
-        Kind::Button => {
-            attributes.insert("type", "button".into());
-        }
-        _ => (),
+    let mut inner: Vec<Attributes> = shape
+        .inner
+        .iter()
+        .map(|i| Attributes::of(i.attrs))
+        .collect();
+    if w.kind == Kind::Canvas
+        && let Some(viewport) = w.handlers.iter().find_map(|handler| match handler {
+            Handler::Viewport(viewport) => Some(viewport),
+            _ => None,
+        })
+    {
+        attributes.set("role", "img".into());
+        attributes.set("aria-label", viewport.label().into());
+        attributes.set("tabindex", "0".into());
     }
     let mut text = String::new();
-    let mut checked = false;
-    let mut progress = 0.0;
     for (attr, value) in &w.attrs {
         let v = value.get();
         match attr {
             Attr::Text => text = v.as_str().to_owned(),
-            Attr::Checked => checked = v.as_bool(),
-            Attr::Value if w.kind == Kind::ProgressBar => progress = v.as_num().clamp(0., 1.),
-            Attr::Value | Attr::Min | Attr::Max | Attr::Step => {
-                let name = match attr {
-                    Attr::Value => "value",
-                    Attr::Max => "max",
-                    Attr::Min => "min",
-                    _ => "step",
-                };
-                attributes.insert(
-                    name,
-                    if *attr == Attr::Step && v.as_num() == 0. {
-                        "any".into()
-                    } else {
-                        v.as_num().to_string()
-                    },
-                );
+            Attr::Value if shape.fill != Part::None => {
+                if let Some(a) = part(&mut attributes, &mut inner, shape.fill) {
+                    a.set("style", progress_fill_style(v.as_num()));
+                }
             }
-            Attr::InputText | Attr::Placeholder => {
-                let name = match attr {
-                    Attr::InputText => "value",
-                    _ => "placeholder",
-                };
-                attributes.insert(name, v.as_str().to_owned());
+            Attr::Checked => {
+                if let Some(a) = part(&mut attributes, &mut inner, shape.input) {
+                    if v.as_bool() {
+                        a.set("checked", String::new());
+                    } else {
+                        a.remove("checked");
+                    }
+                }
+            }
+            Attr::Value
+            | Attr::Min
+            | Attr::Max
+            | Attr::Step
+            | Attr::InputText
+            | Attr::Placeholder => {
+                if let (Some(a), Some(name)) = (
+                    part(&mut attributes, &mut inner, shape.input),
+                    input_attribute(*attr),
+                ) {
+                    let value = match attr {
+                        Attr::InputText | Attr::Placeholder => v.as_str().to_owned(),
+                        _ => number_attribute(*attr, v.as_num()),
+                    };
+                    a.set(name, value);
+                }
             }
             // The same decision the DOM makes when it adopts this element.
             Attr::Href => match serge_core::link_href(v.as_str()) {
-                Some(href) => {
-                    attributes.insert("href", href);
-                }
-                None => {
-                    attributes.remove("href");
-                }
+                Some(href) => attributes.set("href", href),
+                None => attributes.remove("href"),
             },
             Attr::Disabled => {
                 if v.as_bool() {
-                    attributes.insert("disabled", String::new());
+                    attributes.set("disabled", String::new());
                 } else {
                     attributes.remove("disabled");
                 }
@@ -168,45 +201,44 @@ fn render_widget(w: Widget, view: &View, theme: &Theme, out: &mut String) {
     }
     for (name, value) in &w.web {
         match *name {
-            "class" => {
-                attributes.insert("class", format!("{class} {}", value.get()));
-            }
+            "class" => attributes.set("class", format!("{} {}", shape.class, value.get())),
             "id" | "title" | "aria-label" | "aria-hidden" | "aria-modal" | "tabindex" | "role" => {
-                attributes.insert(*name, value.get());
+                attributes.set(name, value.get())
             }
             _ => (),
         }
     }
+    attributes.set("data-serge-node", shape.class.to_owned());
     out.push('<');
-    out.push_str(tag);
-    for (name, value) in attributes {
-        attribute(out, name, &value);
-    }
+    out.push_str(shape.tag);
+    attributes.write(out);
     out.push('>');
-    if tag == "input" {
+    if shape.is_void() {
         return;
     }
-    match w.kind {
-        Kind::Checkbox => {
-            out.push_str(if checked {
-                "<input type=\"checkbox\" checked><span>"
-            } else {
-                "<input type=\"checkbox\"><span>"
-            });
+    for (i, (el, a)) in shape.inner.iter().zip(&inner).enumerate() {
+        out.push('<');
+        out.push_str(el.tag);
+        a.write(out);
+        out.push('>');
+        if el.tag == "input" {
+            continue;
+        }
+        if shape.text == Part::Inner(i) {
             out.push_str(&escape_html(&text));
-            out.push_str("</span>");
         }
-        Kind::ProgressBar => {
-            out.push_str(&format!("<div style=\"width:{}%\"></div>", progress * 100.));
-        }
-        Kind::Canvas => (),
-        _ => out.push_str(&escape_html(&text)),
+        out.push_str("</");
+        out.push_str(el.tag);
+        out.push('>');
+    }
+    if shape.text == Part::Element {
+        out.push_str(&escape_html(&text));
     }
     for n in w.children {
         render(n, view, theme, out);
     }
     out.push_str("</");
-    out.push_str(tag);
+    out.push_str(shape.tag);
     out.push('>');
 }
 
