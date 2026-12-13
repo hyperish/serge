@@ -1,0 +1,269 @@
+"""Open the built playground's pages in headless Chrome, with and without JS.
+
+Each page must follow the OS light or dark theme from its first frame,
+because serge.css is a render-blocking link in the head and the theme is a
+media query. Hydration must not change the colours. A 375px phone viewport
+must not scroll sideways (docs/05-implementation-plan.md §5, M2).
+
+Chrome is driven over its DevTools pipe (--remote-debugging-pipe), so the
+check needs Chrome but no ChromeDriver. Set CHROME_BIN to choose the binary,
+SERGE_BUNDLE_DIR to check a bundle that is already built, and
+SERGE_SCREENSHOT_DIR to keep a PNG of every case.
+"""
+import base64
+import functools
+import http.server
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[4]
+
+# serge's built-in palette (crates/serge-style/src/theme.rs).
+THEMES = {
+    "light": {"background": "rgb(244, 245, 247)", "text": "rgb(29, 31, 36)", "surface": "rgb(255, 255, 255)"},
+    "dark": {"background": "rgb(21, 23, 28)", "text": "rgb(232, 234, 239)", "surface": "rgb(31, 34, 41)"},
+}
+PHONE = {"width": 375, "height": 812, "deviceScaleFactor": 2, "mobile": True}
+
+PROBE = r"""(() => {
+  const css = (el, p) => el ? getComputedStyle(el).getPropertyValue(p) : null;
+  const doc = document.documentElement;
+  const root = document.getElementById('serge-root');
+  const head = [...document.head.children];
+  const sheet = head.findIndex(e => e.matches('link[rel=stylesheet][href$="/serge.css"]'));
+  const script = head.findIndex(e => e.matches('script'));
+  return {
+    prerendered: !!root && root.hasAttribute('data-serge-prerendered'),
+    nodes: root ? root.querySelectorAll('[class^="serge-"]').length : 0,
+    sheetFirst: sheet >= 0 && (script < 0 || sheet < script),
+    sheetMedia: sheet >= 0 ? head[sheet].media : null,
+    background: css(document.body, 'background-color'),
+    text: css(document.body, 'color'),
+    widgetText: css(document.querySelector('.serge-text'), 'color'),
+    card: css(document.querySelector('.serge-card'), 'background-color'),
+    scrollWidth: doc.scrollWidth,
+    clientWidth: doc.clientWidth,
+    wide: [...(root ? root.querySelectorAll('*') : [])]
+      .filter(e => e.getBoundingClientRect().right > doc.clientWidth + 0.5)
+      .slice(0, 5).map(e => e.className || e.tagName),
+    // A short word on more than one line: a row squeezed its children.
+    broken: [...(root ? root.querySelectorAll('.serge-text, .serge-link, .serge-button') : [])]
+      .filter(e => /^\S{1,16}$/.test(e.textContent))
+      .filter(e => {
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size > 1;
+      })
+      .map(e => e.textContent),
+  };
+})()"""
+
+
+def chrome_binary():
+    for candidate in [os.environ.get("CHROME_BIN"), "google-chrome", "google-chrome-stable", "chromium",
+                      "chromium-browser",
+                      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]:
+        if candidate and (path := shutil.which(candidate) or (Path(candidate).exists() and candidate)):
+            return str(path)
+    raise SystemExit("Chrome was not found; set CHROME_BIN")
+
+
+class Chrome:
+    """A headless Chrome and its DevTools protocol over fds 3 and 4."""
+
+    def __init__(self, profile):
+        commands, self._to_chrome = os.pipe()
+        self._from_chrome, replies = os.pipe()
+
+        def pipes():
+            # Fresh copies first, so neither end is closed by the other's dup2.
+            read, write = os.dup(commands), os.dup(replies)
+            os.dup2(read, 3)
+            os.dup2(write, 4)
+
+        self.proc = subprocess.Popen(
+            [chrome_binary(), "--headless=new", "--remote-debugging-pipe", "--no-first-run",
+             "--disable-dev-shm-usage",
+             "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars",
+             f"--user-data-dir={profile}", "about:blank"],
+            preexec_fn=pipes, close_fds=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(commands)
+        os.close(replies)
+        self._buffer = b""
+        self._id = 0
+        self._events = []
+
+    def close(self):
+        self.proc.terminate()
+        self.proc.wait(timeout=10)
+        os.close(self._to_chrome)
+        os.close(self._from_chrome)
+
+    def _read(self, timeout):
+        end = time.monotonic() + timeout
+        while b"\0" not in self._buffer:
+            left = end - time.monotonic()
+            if left <= 0 or not select.select([self._from_chrome], [], [], left)[0]:
+                raise TimeoutError("no message from Chrome")
+            chunk = os.read(self._from_chrome, 1 << 16)
+            if not chunk:
+                raise RuntimeError("Chrome closed the DevTools pipe")
+            self._buffer += chunk
+        message, self._buffer = self._buffer.split(b"\0", 1)
+        return json.loads(message)
+
+    def send(self, method, params=None, session=None, timeout=30):
+        self._id += 1
+        message = {"id": self._id, "method": method, "params": params or {}}
+        if session:
+            message["sessionId"] = session
+        os.write(self._to_chrome, json.dumps(message).encode() + b"\0")
+        while True:
+            reply = self._read(timeout)
+            if reply.get("id") == self._id:
+                if "error" in reply:
+                    raise RuntimeError(f"{method}: {reply['error']}")
+                return reply["result"]
+            self._events.append(reply)
+
+    def wait_for(self, method, session, timeout=30):
+        end = time.monotonic() + timeout
+        while True:
+            for i, event in enumerate(self._events):
+                if event.get("method") == method and event.get("sessionId") == session:
+                    return self._events.pop(i)
+            self._events.append(self._read(max(end - time.monotonic(), 0.01)))
+
+    def page(self):
+        target = self.send("Target.createTarget", {"url": "about:blank"})["targetId"]
+        session = self.send("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+        for method in ["Page.enable", "Runtime.enable"]:
+            self.send(method, session=session)
+        return target, session
+
+
+def evaluate(chrome, session, expression):
+    result = chrome.send("Runtime.evaluate", {"expression": expression, "returnByValue": True}, session)
+    if "exceptionDetails" in result:
+        raise RuntimeError(result["exceptionDetails"])
+    return result["result"].get("value")
+
+
+def open_page(chrome, url, theme, js):
+    target, session = chrome.page()
+    chrome.send("Emulation.setDeviceMetricsOverride", PHONE, session)
+    chrome.send("Emulation.setEmulatedMedia",
+                {"features": [{"name": "prefers-color-scheme", "value": theme}]}, session)
+    chrome.send("Emulation.setScriptExecutionDisabled", {"value": not js}, session)
+    if js:
+        # Record the body colour on every frame from the first, to catch a
+        # theme flash while the Wasm module starts.
+        chrome.send("Page.addScriptToEvaluateOnNewDocument", {"source": """
+            window.__frames = [];
+            const frame = () => {
+              if (document.body) window.__frames.push(getComputedStyle(document.body).backgroundColor);
+              if (window.__frames.length < 600) requestAnimationFrame(frame);
+            };
+            requestAnimationFrame(frame);"""}, session)
+    chrome.send("Page.navigate", {"url": url}, session)
+    chrome.wait_for("Page.loadEventFired", session)
+    if js:
+        end = time.monotonic() + 30
+        while evaluate(chrome, session, PROBE)["prerendered"]:
+            if time.monotonic() > end:
+                raise AssertionError(f"{url} did not hydrate")
+            time.sleep(0.05)
+    return target, session
+
+
+def check(chrome, base, path, theme, js, shots, server_html=True):
+    target, session = open_page(chrome, base + path, theme, js)
+    try:
+        probe = evaluate(chrome, session, PROBE)
+        colours = THEMES[theme]
+        case = f"{path} ({theme}, JS {'on' if js else 'off'})"
+        # A CSR shell has no server HTML: without JS only its colours show.
+        assert (probe["nodes"] > 0) == (server_html or js), f"{case}: {probe['nodes']} serge widgets"
+        assert probe["prerendered"] == (server_html and not js), f"{case}: prerendered={probe['prerendered']}"
+        assert probe["sheetFirst"] and probe["sheetMedia"] in ("", "all"), f"{case}: serge.css is not a blocking head link"
+        assert probe["background"] == colours["background"], f"{case}: body {probe['background']}"
+        assert probe["text"] == colours["text"], f"{case}: text {probe['text']}"
+        if probe["widgetText"] is not None:
+            assert probe["widgetText"] == colours["text"], f"{case}: .serge-text {probe['widgetText']}"
+        if probe["card"] is not None:
+            assert probe["card"] == colours["surface"], f"{case}: .serge-card {probe['card']}"
+        assert probe["scrollWidth"] <= probe["clientWidth"], (
+            f"{case}: scrolls sideways ({probe['scrollWidth']} > {probe['clientWidth']}): {probe['wide']}")
+        assert not probe["broken"], f"{case}: words broken across lines: {probe['broken']}"
+        if js:
+            frames = evaluate(chrome, session, "window.__frames")
+            assert frames and set(frames) == {colours["background"]}, f"{case}: body colours by frame {set(frames)}"
+        if shots:
+            name = path.strip("/").removesuffix(".html").replace("/", "-") or "home"
+            png = chrome.send("Page.captureScreenshot", {"format": "png"}, session)["data"]
+            (shots / f"{name}-{theme}-{'js' if js else 'nojs'}.png").write_bytes(base64.b64decode(png))
+        print(f"ok  {case}: {probe['background']}, {probe['scrollWidth']}px wide")
+    finally:
+        chrome.send("Target.closeTarget", {"targetId": target})
+
+
+class Files(http.server.SimpleHTTPRequestHandler):
+    """The bundle as a static host serves it."""
+
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
+                      ".wasm": "application/wasm", ".js": "text/javascript"}
+
+    def log_message(self, *_):
+        pass
+
+
+def build(out):
+    meta = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT))
+    cli = Path(meta["target_directory"]) / "debug" / "hyve-serge"
+    subprocess.run(["cargo", "build", "--locked", "-p", "serge-cli"], cwd=ROOT, check=True)
+    subprocess.run([cli, "build", "--debug", "-p", "serge-playground", "--out", out], cwd=ROOT, check=True)
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="serge-theme-") as scratch:
+        scratch = Path(scratch)
+        bundle = Path(os.environ.get("SERGE_BUNDLE_DIR") or scratch / "site")
+        if "SERGE_BUNDLE_DIR" not in os.environ:
+            build(bundle)
+        pages = sorted(p for p in bundle.rglob("*.html") if "assets" not in p.parts)
+        assert pages, f"no pages in {bundle}"
+        shots = Path(os.environ["SERGE_SCREENSHOT_DIR"]) if os.environ.get("SERGE_SCREENSHOT_DIR") else None
+        if shots:
+            shots.mkdir(parents=True, exist_ok=True)
+
+        handler = functools.partial(Files, directory=str(bundle))
+        chrome = Chrome(scratch / "profile")
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            for page in pages:
+                path = "/" + page.relative_to(bundle).as_posix()
+                path = path.removesuffix("index.html")
+                server_html = "data-serge-prerendered" in page.read_text()
+                for theme in THEMES:
+                    check(chrome, base, path, theme, js=False, shots=shots, server_html=server_html)
+            # The home page also hydrates: the colours stay, frame by frame.
+            for theme in THEMES:
+                check(chrome, base, "/", theme, js=True, shots=shots)
+        finally:
+            server.shutdown()
+            chrome.close()
+        print(f"{len(pages)} pages follow the OS theme without JS and do not scroll sideways at 375px;"
+              " the home page keeps its colours from the first frame through hydration.")
+
+
+if __name__ == "__main__":
+    main()
