@@ -552,14 +552,19 @@ pub fn build_production(
         &format!("<meta name=\"serge-build\" content=\"{id}\">\n</head>"),
         1,
     );
+    // `public/` goes to the root as it is (docs/03-adapters-and-pipeline.md
+    // §3.5). Its `favicon.ico` answers the browser, so no page needs the
+    // shell's empty icon (§3.4).
+    let public = crate::public::files(package)?;
+    if public.contains_key("favicon.ico") {
+        shell = pages::drop_empty_icon(&shell);
+    }
     let Exported {
         routes,
         result: _exported,
         assets: generated,
     } = routes(ws, package, opts, stage.path(), &shell, &id)?;
-    // `public/` goes to the root as it is (docs/03-adapters-and-pipeline.md
-    // §3.5). Checked before anything is written.
-    let public = crate::public::files(package)?;
+    // Checked before anything is written.
     crate::public::check(
         &public,
         routes

@@ -1,6 +1,6 @@
 //! A small site built with serge: static pages, a document section whose
-//! paths the app lists, one hydrated page, a not-found page and
-//! fixed-address files in `public/`. The tests of the web build and the
+//! paths the app lists, one hydrated page, a not-found page, a head per
+//! page over the layout's defaults, and fixed-address files in `public/`. The tests of the web build and the
 //! static export build it (`apps/serge-cli/tests/site.rs`).
 
 use hyve::prelude::*;
@@ -12,11 +12,15 @@ pub const DOCS: [(&str, &str); 2] = [("install", "Install"), ("routing", "Routin
 /// Text that only a `static` page shows: the wasm build must not carry it.
 pub const STATIC_ONLY: &str = "Only in the static install guide";
 
+/// The site's structured data, on the home page.
+pub const JSON_LD: &str = r#"{"@context":"https://schema.org","@type":"WebSite","name":"Serge site","url":"https://site.serge.example/"}"#;
+
 /// The home page.
 #[component]
 pub fn Home() -> Element {
     ui! {
         View { padding: 16px, gap: 8px,
+            Head { json_ld: JSON_LD }
             Text { "Serge site" }
             Link { to: "/docs", "Docs" }
             Link { to: "/search", "Search" }
@@ -31,6 +35,7 @@ pub fn Home() -> Element {
 pub fn Docs() -> Element {
     ui! {
         View { padding: 16px, gap: 8px,
+            Head { title: "Docs · Serge site", description: "How to build with serge." }
             Text { "Docs" }
             Link { to: "/docs/install", "Install" }
             Link { to: "/docs/routing", "Routing" }
@@ -51,8 +56,15 @@ pub fn Doc(page: Path<String>) -> Element {
     } else {
         "How routes work"
     };
+    // The install guide was at `/install` before.
+    let moved: Vec<String> = if page.as_str() == "install" {
+        vec!["/install".into()]
+    } else {
+        Vec::new()
+    };
     ui! {
         View { padding: 16px, gap: 8px,
+            Head { title: format!("{title} · Serge site"), redirect_from: moved.clone() }
             Text { "{title}" }
             Text { "{body}" }
             Link { to: "/docs", "Docs" }
@@ -65,6 +77,7 @@ pub fn Doc(page: Path<String>) -> Element {
 pub fn About() -> Element {
     ui! {
         View { padding: 16px, gap: 8px,
+            Head { title: "About · Serge site", og_image: "/favicon.svg" }
             Text { "About" }
             Link { to: "/", "Home" }
         }
@@ -77,6 +90,7 @@ pub fn Search() -> Element {
     let query = signal(String::new());
     ui! {
         View { padding: 16px, gap: 8px,
+            Head { title: "Search · Serge site" }
             Text { "Search the site" }
             Input { placeholder: "Search", value: query(), changed(q) => { query.set(q); } }
             Text { "Results for: {query()}" }
@@ -90,8 +104,25 @@ pub fn Search() -> Element {
 pub fn NotFound() -> Element {
     ui! {
         View { padding: 16px, gap: 8px,
+            Head { title: "Not found · Serge site" }
             Text { "This page is not here" }
             Link { to: "/", "Home" }
+        }
+    }
+}
+
+/// The head every page starts from; a page's own `Head` overrides it.
+fn layout(screen: Element) -> Element {
+    ui! {
+        View {
+            Head {
+                title: "Serge site",
+                description: "A small site built with serge.",
+                icons: vec![Icon::new("/favicon.svg").media_type("image/svg+xml")],
+                theme_color: "#0b0b0f",
+                twitter_card: "summary",
+            }
+            {screen}
         }
     }
 }
@@ -100,6 +131,7 @@ pub fn NotFound() -> Element {
 pub fn app() -> SergeApp {
     SergeApp::new()
         .title("Serge site")
+        .layout(layout)
         .feature(
             feature()
                 .static_route("/", Home)
