@@ -267,6 +267,45 @@ fn overflow_clips_drawing_and_hits_of_an_absolute_child() {
     }
 }
 
+#[component]
+pub fn NestedClips() -> Element {
+    ui! {
+        View { padding: 20px,
+            View { width: 100px, height: 60px, overflow: Overflow::Hidden,
+                Input { placeholder: "Type" }
+                View { position: Position::Absolute, top: 10px, left: 30px, width: 200px, height: 30px, overflow: Overflow::Hidden,
+                    View { position: Position::Absolute, top: 0px, left: 0px, width: 300px, height: 100px, background: Color::hex(0xd02020) }
+                }
+                Button { position: Position::Absolute, top: 40px, left: 50px,
+                    width: 120px, height: 80px, background: Color::hex(0xd02020), text: "Go" }
+            }
+        }
+    }
+}
+
+/// Clips nest: the inner box is clipped by its own bounds and the outer
+/// box's, and the input's own clip does not end the outer one.
+#[test]
+fn nested_clips_intersect_and_survive_an_input() {
+    let h = Headless::new(320.0, 200.0, || ui! { NestedClips {} });
+    let frame = CpuRenderer::new().render(&h.settle(), 320, 200, 1.0);
+    dump(&frame, "nested-clips");
+    // Outer box (20, 20)–(120, 80); inner (50, 30)–(250, 60); the button
+    // (70, 60)–(190, 140), painted after the input.
+    for (x, y, red) in [
+        (100.0, 45.0, true),
+        (130.0, 45.0, false),
+        (60.0, 70.0, false),
+        (100.0, 70.0, true),
+        (150.0, 70.0, false),
+        (100.0, 100.0, false),
+    ] {
+        assert_eq!(rgb(&frame, x, y, 1.0) == RED, red, "({x}, {y})");
+    }
+    assert_eq!(h.ui().cursor_at(100.0, 70.0), serge::Cursor::Pointer);
+    assert_eq!(h.ui().cursor_at(150.0, 70.0), serge::Cursor::Default);
+}
+
 #[path = "support/layout.rs"]
 mod layout;
 
