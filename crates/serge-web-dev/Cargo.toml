@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+serge-core.workspace = true
 serge-web-ssr.workspace = true
 hyve.workspace = true
 sha2.workspace = true

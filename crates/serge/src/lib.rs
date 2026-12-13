@@ -152,6 +152,7 @@ pub mod android {
         let app = app.assemble()?;
         let options = WindowOptions {
             title: app.title.clone(),
+            palette: app.palette,
             ..Default::default()
         };
         let scope = app.scope.clone();
@@ -204,6 +205,7 @@ impl Run for SergeApp {
             }
             let options = serge_platform_desktop::WindowOptions {
                 title: app.title.clone(),
+                palette: app.palette,
                 ..Default::default()
             };
             let scope = app.scope.clone();
@@ -263,13 +265,33 @@ pub fn hydrated<T: hyve::api::Wire + hyve::validate::Validate>(
     initial()
 }
 
-pub use serge_style::{Color, Layout, Length, Theme, pct, px, rem};
+pub use serge_style::{
+    Color, ContrastIssue, Layout, Length, Palette, StyleColor, Theme, ThemeColor, pct, px, rem,
+    scale,
+};
+
+/// `serge.css` of an app with `palette`: theme variables and widget styles
+/// for its pages (`docs/03-adapters-and-pipeline.md` §1.1).
+pub use serge_core::css::stylesheet;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn export_page(app: serge_router::Assembled, output: &std::path::Path) -> std::io::Result<()> {
-    let result = if let Ok(path) = std::env::var("SERGE_EXPORT_PATH") {
+    // The builder asks for the stylesheet first. An exporter of an older
+    // serge ignores the variable and writes its route list, which the
+    // builder recognises (`serge-web-dev`, production build).
+    let result = if std::env::var_os("SERGE_EXPORT_STYLE").is_some() {
+        let issues = app.palette.contrast_issues();
+        if !issues.is_empty() {
+            let list: Vec<_> = issues.iter().map(ToString::to_string).collect();
+            return Err(std::io::Error::other(format!(
+                "the app's palette fails the WCAG AA contrast check:\n  {}",
+                list.join("\n  ")
+            )));
+        }
+        stylesheet(&app.palette)
+    } else if let Ok(path) = std::env::var("SERGE_EXPORT_PATH") {
         let app = app.with_history(std::rc::Rc::new(serge_router::MemoryHistory::new(&path)));
-        serge_web_ssr::render_element(&app.scope, &Theme::LIGHT, || app.element())
+        serge_web_ssr::render_element(&app.scope, || app.element())
     } else {
         let mut routes = app.routes().collect::<Vec<_>>();
         if app.has_root() && !routes.iter().any(|r| r.0 == "/") {
@@ -301,7 +323,7 @@ pub mod testing {
 /// Testing in a browser: mount into an element and drive the real DOM.
 #[cfg(target_arch = "wasm32")]
 pub mod testing {
-    pub use serge_web_dom::{Mounted, mount, page_root};
+    pub use serge_web_dom::{Mounted, hydrate, mount, mount_with_theme, page_root};
 }
 
 /// Built-in widgets and their style properties.
@@ -329,7 +351,7 @@ pub mod prelude {
         navigate, px, sleep, spawn, ui,
     };
     pub use serge_core::{native, web};
-    pub use serge_style::{Align, Layout};
+    pub use serge_style::{Align, Layout, StyleColor, ThemeColor, scale};
 }
 
 #[doc(hidden)]

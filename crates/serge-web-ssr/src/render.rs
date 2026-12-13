@@ -1,8 +1,11 @@
 use hyve::Scope;
-use serge_core::shape::{input_attribute, number_attribute, progress_fill_style};
+use serge_core::shape::{
+    ITEM_MARKER, LIST_MARKER, REGION_MARKER, in_template, input_attribute, number_attribute,
+    progress_fill_style, web_in_template,
+};
 use serge_core::{
-    Attr, Element, Executor, Handler, Kind, LocalFuture, Node, Part, TaskHandle, View, Widget,
-    style::Theme,
+    Attr, AttrValue, Element, Executor, Handler, Kind, LocalFuture, Node, Part, Prop, Shape,
+    TaskHandle, View, Widget,
 };
 use std::rc::Rc;
 
@@ -40,41 +43,59 @@ impl Drop for Root {
 
 /// Renders a request-local view tree on this thread. The host owns the parent
 /// scope and the request's I/O. Dynamic properties are evaluated once.
-pub fn render_element(scope: &Scope, theme: &Theme, make: impl FnOnce() -> Element) -> String {
+///
+/// The HTML is the same in every theme: widgets carry their kind's class and
+/// only the style properties their `ui!` set, with theme colors as CSS
+/// variables, so the page's `serge.css` decides light or dark.
+pub fn render_element(scope: &Scope, make: impl FnOnce() -> Element) -> String {
     let root = Root(View::root(scope.child()));
     serge_core::with_executor(Rc::new(ServerExecutor), || {
         root.0.run(|| {
             let mut out = String::new();
-            render(make().0, &root.0, theme, &mut out);
+            render(make().0, &root.0, &mut out);
             out
         })
     })
 }
 
-fn render(node: Node, view: &View, theme: &Theme, out: &mut String) {
+fn render(node: Node, view: &View, out: &mut String) {
     match node {
         Node::Empty => (),
         Node::Fragment(nodes) => {
             for n in nodes {
-                render(n, view, theme, out);
+                render(n, view, out);
             }
         }
+        // The comment markers the DOM keeps around reactive ranges, so the
+        // server's HTML is the bytes the browser builds.
         Node::Region(f) => {
+            marker(out, REGION_MARKER, false);
             let child = view.child();
-            child.run(|| render(f().0, &child, theme, out));
+            child.run(|| render(f().0, &child, out));
+            marker(out, REGION_MARKER, true);
         }
         Node::Keyed(list) => {
+            marker(out, LIST_MARKER, false);
             for item in (list.items)() {
+                marker(out, ITEM_MARKER, false);
                 let child = view.child();
-                child.run(|| render((item.build)().0, &child, theme, out));
+                child.run(|| render((item.build)().0, &child, out));
+                marker(out, ITEM_MARKER, true);
             }
+            marker(out, LIST_MARKER, true);
         }
         Node::Scoped(scope, n) => {
             let child = view.child_in(&scope);
-            child.run(|| render(*n, &child, theme, out));
+            child.run(|| render(*n, &child, out));
         }
-        Node::Widget(w) => render_widget(*w, view, theme, out),
+        Node::Widget(w) => render_widget(*w, view, out),
     }
+}
+
+fn marker(out: &mut String, name: &str, end: bool) {
+    out.push_str(if end { "<!--/" } else { "<!--" });
+    out.push_str(name);
+    out.push_str("-->");
 }
 
 /// Attributes in the order a DOM gets them: setting a name that is there
@@ -123,22 +144,52 @@ fn part<'a>(
     }
 }
 
-fn render_widget(w: Widget, view: &View, theme: &Theme, out: &mut String) {
+fn render_widget(w: Widget, view: &View, out: &mut String) {
     let shape = w.kind.shape();
-    let mut attributes = Attributes::default();
-    attributes.set("class", shape.class.to_owned());
+    let mut attributes = Attributes::of(&[("class", shape.class)]);
     for &(k, v) in shape.attrs {
         attributes.set(k, v.to_owned());
     }
-    attributes.set(
-        "style",
-        Widget::resolve_style(w.kind, theme, &w.style).to_css(),
-    );
     let mut inner: Vec<Attributes> = shape
         .inner
         .iter()
         .map(|i| Attributes::of(i.attrs))
         .collect();
+    // The order the DOM applies them in (`serge_core::shape::in_template`):
+    // what a template holds, then the rest.
+    let style_first = w.style.iter().all(Prop::is_const);
+    let mut text = String::new();
+    for first in [true, false] {
+        if style_first == first {
+            let style = Widget::style_css(&w.style);
+            if !style.is_empty() {
+                attributes.set("style", style);
+            }
+        }
+        for (i, (attr, value)) in w.attrs.iter().enumerate() {
+            if in_template(w.kind, &w.attrs, i) == first {
+                apply(
+                    *attr,
+                    value.get(),
+                    shape,
+                    &mut attributes,
+                    &mut inner,
+                    &mut text,
+                );
+            }
+        }
+        for (i, (name, value)) in w.web.iter().enumerate() {
+            if web_in_template(&w.web, i) != first {
+                continue;
+            }
+            match *name {
+                "class" => attributes.set("class", format!("{} {}", shape.class, value.get())),
+                "id" | "title" | "aria-label" | "aria-hidden" | "aria-modal" | "tabindex"
+                | "role" => attributes.set(name, value.get()),
+                _ => (),
+            }
+        }
+    }
     if w.kind == Kind::Canvas
         && let Some(viewport) = w.handlers.iter().find_map(|handler| match handler {
             Handler::Viewport(viewport) => Some(viewport),
@@ -148,65 +199,6 @@ fn render_widget(w: Widget, view: &View, theme: &Theme, out: &mut String) {
         attributes.set("role", "img".into());
         attributes.set("aria-label", viewport.label().into());
         attributes.set("tabindex", "0".into());
-    }
-    let mut text = String::new();
-    for (attr, value) in &w.attrs {
-        let v = value.get();
-        match attr {
-            Attr::Text => text = v.as_str().to_owned(),
-            Attr::Value if shape.fill != Part::None => {
-                if let Some(a) = part(&mut attributes, &mut inner, shape.fill) {
-                    a.set("style", progress_fill_style(v.as_num()));
-                }
-            }
-            Attr::Checked => {
-                if let Some(a) = part(&mut attributes, &mut inner, shape.input) {
-                    if v.as_bool() {
-                        a.set("checked", String::new());
-                    } else {
-                        a.remove("checked");
-                    }
-                }
-            }
-            Attr::Value
-            | Attr::Min
-            | Attr::Max
-            | Attr::Step
-            | Attr::InputText
-            | Attr::Placeholder => {
-                if let (Some(a), Some(name)) = (
-                    part(&mut attributes, &mut inner, shape.input),
-                    input_attribute(*attr),
-                ) {
-                    let value = match attr {
-                        Attr::InputText | Attr::Placeholder => v.as_str().to_owned(),
-                        _ => number_attribute(*attr, v.as_num()),
-                    };
-                    a.set(name, value);
-                }
-            }
-            // The same decision the DOM makes when it adopts this element.
-            Attr::Href => match serge_core::link_href(v.as_str()) {
-                Some(href) => attributes.set("href", href),
-                None => attributes.remove("href"),
-            },
-            Attr::Disabled => {
-                if v.as_bool() {
-                    attributes.set("disabled", String::new());
-                } else {
-                    attributes.remove("disabled");
-                }
-            }
-        }
-    }
-    for (name, value) in &w.web {
-        match *name {
-            "class" => attributes.set("class", format!("{} {}", shape.class, value.get())),
-            "id" | "title" | "aria-label" | "aria-hidden" | "aria-modal" | "tabindex" | "role" => {
-                attributes.set(name, value.get())
-            }
-            _ => (),
-        }
     }
     attributes.set("data-serge-node", shape.class.to_owned());
     out.push('<');
@@ -235,11 +227,62 @@ fn render_widget(w: Widget, view: &View, theme: &Theme, out: &mut String) {
         out.push_str(&escape_html(&text));
     }
     for n in w.children {
-        render(n, view, theme, out);
+        render(n, view, out);
     }
     out.push_str("</");
     out.push_str(shape.tag);
     out.push('>');
+}
+
+/// Applies one widget attribute to the part of the shape that holds it.
+fn apply(
+    attr: Attr,
+    v: AttrValue,
+    shape: Shape,
+    attributes: &mut Attributes,
+    inner: &mut [Attributes],
+    text: &mut String,
+) {
+    match attr {
+        Attr::Text => *text = v.as_str().to_owned(),
+        Attr::Value if shape.fill != Part::None => {
+            if let Some(a) = part(attributes, inner, shape.fill) {
+                a.set("style", progress_fill_style(v.as_num()));
+            }
+        }
+        Attr::Checked => {
+            if let Some(a) = part(attributes, inner, shape.input) {
+                if v.as_bool() {
+                    a.set("checked", String::new());
+                } else {
+                    a.remove("checked");
+                }
+            }
+        }
+        Attr::Value | Attr::Min | Attr::Max | Attr::Step | Attr::InputText | Attr::Placeholder => {
+            if let (Some(a), Some(name)) =
+                (part(attributes, inner, shape.input), input_attribute(attr))
+            {
+                let value = match attr {
+                    Attr::InputText | Attr::Placeholder => v.as_str().to_owned(),
+                    _ => number_attribute(attr, v.as_num()),
+                };
+                a.set(name, value);
+            }
+        }
+        // The same decision the DOM makes when it adopts this element.
+        Attr::Href => match serge_core::link_href(v.as_str()) {
+            Some(href) => attributes.set("href", href),
+            None => attributes.remove("href"),
+        },
+        Attr::Disabled => {
+            if v.as_bool() {
+                attributes.set("disabled", String::new());
+            } else {
+                attributes.remove("disabled");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -249,9 +292,7 @@ mod tests {
 
     #[test]
     fn viewport_is_labelled_before_client_hydration() {
-        let output = render_element(&Scope::root(), &Theme::LIGHT, || {
-            Viewport::new("A & B").element([])
-        });
+        let output = render_element(&Scope::root(), || Viewport::new("A & B").element([]));
         assert!(output.contains("aria-label=\"A &amp; B\""));
         assert!(output.contains("role=\"img\""));
     }
@@ -260,7 +301,7 @@ mod tests {
         use serge_core::builder::{Build, Dyn, Lit};
         use serge_core::widgets::Link;
         let to = to.to_owned();
-        render_element(&Scope::root(), &Theme::LIGHT, move || {
+        render_element(&Scope::root(), move || {
             Link::__new()
                 .to(Dyn(move || to.clone()))
                 .__text(Lit("Open"))

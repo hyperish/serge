@@ -7,7 +7,7 @@
 
 use hyve::prelude::*;
 use serge::prelude::*;
-use serge::testing::mount;
+use serge::testing::{hydrate, mount, mount_with_theme};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 use web_sys::{Element as DomElement, HtmlElement, HtmlInputElement};
@@ -81,13 +81,106 @@ fn the_counter_counts_in_the_dom() {
         .unwrap()
         .unwrap()
         .unchecked_into();
-    assert!(
-        card.get_attribute("style")
-            .unwrap()
-            .contains("padding: 16px 16px")
+    // Only the properties `ui!` set are inline; the rest is the class rule.
+    assert_eq!(
+        card.get_attribute("style").as_deref(),
+        Some("padding: 16px; gap: 12px;")
     );
     m.unmount();
     assert_eq!(c.child_element_count(), 0);
+}
+
+#[path = "support/parity.rs"]
+mod parity;
+
+/// What server rendering writes for `parity::Parity` (`tests/ssr.rs`).
+const PARITY: &str = include_str!("fixtures/parity.html");
+
+fn computed(el: &DomElement, property: &str) -> String {
+    web_sys::window()
+        .unwrap()
+        .get_computed_style(el)
+        .unwrap()
+        .unwrap()
+        .get_property_value(property)
+        .unwrap()
+}
+
+/// The browser builds the bytes server rendering wrote, in every theme:
+/// the theme only changes the variables the page (here, the container)
+/// sets, never the markup.
+#[wasm_bindgen_test]
+fn the_dom_matches_server_html_in_both_themes() {
+    let expected = parity::without_server_marks(PARITY);
+    let mut muted = Vec::new();
+    for theme in [None, Some(serge::Theme::LIGHT), Some(serge::Theme::DARK)] {
+        let c = container();
+        let m = match theme {
+            None => mount(&c, Scope::root(), || ui! { parity::Parity {} }),
+            Some(t) => mount_with_theme(&c, Scope::root(), t, || ui! { parity::Parity {} }),
+        };
+        assert_eq!(c.inner_html(), expected, "{theme:?}");
+        let text = c
+            .query_selector_all(".serge-text")
+            .unwrap()
+            .item(1)
+            .unwrap();
+        muted.push(computed(text.unchecked_ref(), "color"));
+        m.unmount();
+        assert_eq!(c.get_attribute("style").unwrap_or_default(), "");
+        c.remove();
+    }
+    // `color: var(--serge-muted)` is each theme's muted color.
+    assert_eq!(muted[1], "rgb(99, 106, 120)");
+    assert_eq!(muted[2], "rgb(154, 161, 173)");
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function watchStyleWrites(root) {
+  const o = new MutationObserver(() => {});
+  o.observe(root, { subtree: true, attributes: true, attributeFilter: ["style"] });
+  return () => { const n = o.takeRecords().filter(r => r.target !== root).length; o.disconnect(); return n; };
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(js_name = watchStyleWrites)]
+    fn watch_style_writes(root: &DomElement) -> js_sys::Function;
+}
+
+/// Hydration adopts the server's elements and never writes `style` on them
+/// (the container's own variables are the adaptive layout's): the server's
+/// HTML is already right for the page's theme.
+#[wasm_bindgen_test]
+fn hydration_keeps_server_html_and_writes_no_style() {
+    let c = container();
+    c.set_attribute("data-theme", "dark").unwrap();
+    c.set_inner_html(PARITY);
+    let card = c.first_element_child().unwrap();
+    let writes = watch_style_writes(&c);
+    let m = hydrate(&c, Scope::root(), || ui! { parity::Parity {} });
+    let n = writes
+        .call0(&wasm_bindgen::JsValue::NULL)
+        .unwrap()
+        .as_f64()
+        .unwrap();
+    assert_eq!(n, 0.0, "hydration wrote style attributes");
+    let now = c.first_element_child().unwrap();
+    assert!(
+        card.is_same_node(Some(now.as_ref())),
+        "the card was rebuilt"
+    );
+    assert_eq!(c.inner_html(), parity::without_server_marks(PARITY));
+    let text = c
+        .query_selector_all(".serge-text")
+        .unwrap()
+        .item(1)
+        .unwrap();
+    assert_eq!(
+        computed(text.unchecked_ref(), "color"),
+        "rgb(154, 161, 173)"
+    );
+    m.unmount();
+    c.remove();
 }
 
 #[derive(Clone, PartialEq, Debug)]

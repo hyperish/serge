@@ -221,7 +221,9 @@ impl Tree {
 /// The shared handle effects and handlers use.
 pub(crate) struct Shared {
     pub tree: RefCell<Tree>,
-    pub theme: Theme,
+    /// The window's theme: styles keep theme roles, and the scene resolves
+    /// them with this ([`crate::Ui::set_theme`]).
+    pub theme: std::cell::Cell<Theme>,
     pub request_frame: RefCell<Rc<dyn Fn()>>,
 }
 
@@ -365,12 +367,11 @@ fn mount_widget(ui: &Rc<Shared>, w: Widget, parent: usize, view: &View) {
     on_cleanup(move || ui2.with(|t| t.remove(id)));
 
     // Style: computed once when fixed, else an effect.
-    let theme = ui.theme;
     if style.iter().any(Prop::is_dynamic) {
         let (ui, v) = (ui.clone(), view.clone());
         effect(move || {
             v.enter(|| {
-                let s = Widget::resolve_style(kind, &theme, &style);
+                let s = Widget::resolve_style(kind, &style);
                 ui.with(|t| {
                     if let Some(n) = t.node_mut(id) {
                         n.style = s;
@@ -379,7 +380,7 @@ fn mount_widget(ui: &Rc<Shared>, w: Widget, parent: usize, view: &View) {
             })
         });
     } else {
-        let s = Widget::resolve_style(kind, &theme, &style);
+        let s = Widget::resolve_style(kind, &style);
         ui.with(|t| t.node_mut(id).expect("alive").style = s);
     }
 

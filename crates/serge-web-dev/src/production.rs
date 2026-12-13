@@ -1,6 +1,7 @@
 //! Builds in an isolated staging directory. Content-addressed files and pages
 //! for a unique build are installed before the manifest is atomically replaced.
 use crate::{BuildOptions, Bundle, Error, Package, Workspace};
+use serge_core::css::{STYLESHEET_HEADER, STYLESHEET_ID};
 use serge_web_ssr::{
     Pattern, SergeAsset, SergeBundleManifest, SergeRoute, VerifiedBundle, digest, media_type,
 };
@@ -11,6 +12,10 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+
+/// The name `serge.css` has among the bundle's assets
+/// (`/assets/<sha256>/serge.css`).
+const STYLESHEET: &str = "serge.css";
 
 fn failed(e: impl std::fmt::Display) -> Error {
     Error::new(format!("building production bundle: {e}"))
@@ -243,27 +248,14 @@ fn export(
     Ok(content)
 }
 
-fn routes(
+/// Builds the app's page exporter (`metadata.serge.export`), if it has one.
+fn exporter(
     ws: &Workspace,
     package: &Package,
     opts: &BuildOptions,
-    stage: &Path,
-    shell: &str,
-    id: &str,
-) -> Result<Vec<SergeRoute>, Error> {
-    let ssg = strings(package, "ssg")?;
-    let ssr = strings(package, "ssr")?;
-    let shell_file = format!("pages/{id}/shell.html");
-    fs::create_dir_all(stage.join("pages").join(id)).map_err(failed)?;
-    fs::write(stage.join(&shell_file), shell).map_err(failed)?;
+) -> Result<Option<PathBuf>, Error> {
     let Some(bin) = package.delivery.get("export") else {
-        if !ssg.is_empty() || !ssr.is_empty() {
-            return Err(failed("ssg/ssr routes require the app's export binary"));
-        }
-        return Ok(vec![SergeRoute::Csr {
-            pattern: "/".into(),
-            file: shell_file,
-        }]);
+        return Ok(None);
     };
     let bin = bin
         .as_str()
@@ -281,12 +273,58 @@ fn routes(
     if !cmd.status().map_err(failed)?.success() {
         return Err(failed("could not build page exporter"));
     }
-    let binary = ws
-        .target_dir
-        .join(if opts.release { "release" } else { "debug" })
-        .join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
+    Ok(Some(
+        ws.target_dir
+            .join(if opts.release { "release" } else { "debug" })
+            .join(format!("{bin}{}", std::env::consts::EXE_SUFFIX)),
+    ))
+}
+
+/// The app's `serge.css`, from its own serge: the exporter writes it when
+/// asked with `SERGE_EXPORT_STYLE` and fails on a palette below WCAG AA. An
+/// exporter of an older serge ignores the variable and writes its route
+/// list; such an app injects its styles at run time.
+fn stylesheet(binary: &Path, package: &Package, work: &Path) -> Result<Option<String>, Error> {
+    let file = tempfile::NamedTempFile::new_in(work).map_err(failed)?;
+    let status = Command::new(binary)
+        .current_dir(&package.dir)
+        .env("SERGE_EXPORT_OUTPUT", file.path())
+        .env("SERGE_EXPORT_STYLE", "1")
+        .env_remove("SERGE_EXPORT_PATH")
+        .status()
+        .map_err(failed)?;
+    if !status.success() {
+        return Err(failed(
+            "the app's exporter could not write serge.css (its error is above)",
+        ));
+    }
+    let css = fs::read_to_string(file.path()).map_err(failed)?;
+    Ok(css.starts_with(STYLESHEET_HEADER).then_some(css))
+}
+
+fn routes(
+    binary: Option<&Path>,
+    package: &Package,
+    stage: &Path,
+    shell: &str,
+    id: &str,
+) -> Result<Vec<SergeRoute>, Error> {
+    let ssg = strings(package, "ssg")?;
+    let ssr = strings(package, "ssr")?;
+    let shell_file = format!("pages/{id}/shell.html");
+    fs::create_dir_all(stage.join("pages").join(id)).map_err(failed)?;
+    fs::write(stage.join(&shell_file), shell).map_err(failed)?;
+    let Some(binary) = binary else {
+        if !ssg.is_empty() || !ssr.is_empty() {
+            return Err(failed("ssg/ssr routes require the app's export binary"));
+        }
+        return Ok(vec![SergeRoute::Csr {
+            pattern: "/".into(),
+            file: shell_file,
+        }]);
+    };
     let declared: Vec<(String, bool)> =
-        serde_json::from_str(&export(&binary, package, None, stage)?).map_err(failed)?;
+        serde_json::from_str(&export(binary, package, None, stage)?).map_err(failed)?;
     let mut out = Vec::new();
     let mut matched = HashSet::new();
     for (pattern, protected) in &declared {
@@ -302,7 +340,7 @@ fn routes(
                     "cannot generate protected or SSR route {path} as static HTML"
                 )));
             }
-            let html = export(&binary, package, Some(path), stage)?;
+            let html = export(binary, package, Some(path), stage)?;
             let file = format!("pages/{id}/{}.html", out.len());
             let marker = "<div id=\"serge-root\"></div>";
             if !shell.contains(marker) {
@@ -424,6 +462,16 @@ pub fn build_production(
         index += 1;
     }
     data.retain(|name, _| !name.to_ascii_lowercase().ends_with(".html"));
+    let binary = exporter(ws, package, opts)?;
+    let style = match &binary {
+        Some(b) => stylesheet(b, package, stage.path())?,
+        None => None,
+    };
+    if let Some(css) = style
+        && data.insert(STYLESHEET.into(), css.into_bytes()).is_some()
+    {
+        return Err(failed("serge.css collides with a web asset"));
+    }
     let mut assets = Assets {
         raw: data,
         output: BTreeMap::new(),
@@ -437,12 +485,25 @@ pub fn build_production(
     if !shell.contains("</head>") {
         return Err(failed("index.html needs a head element"));
     }
+    // Every page links the app's stylesheet, so it has its theme and widget
+    // styles before any script runs; `color-scheme` lets the browser paint
+    // the OS's light or dark canvas before the stylesheet arrives.
+    let mut head = String::new();
+    if !shell.contains("name=\"color-scheme\"") {
+        head.push_str("<meta name=\"color-scheme\" content=\"light dark\">\n");
+    }
+    if let Some(css) = assets.output.get(STYLESHEET) {
+        head.push_str(&format!(
+            "<link rel=\"stylesheet\" id=\"{STYLESHEET_ID}\" href=\"{}\">\n",
+            css.url
+        ));
+    }
     shell = shell.replacen(
         "</head>",
-        &format!("<meta name=\"serge-build\" content=\"{id}\">\n</head>"),
+        &format!("{head}<meta name=\"serge-build\" content=\"{id}\">\n</head>"),
         1,
     );
-    let routes = routes(ws, package, opts, stage.path(), &shell, &id)?;
+    let routes = routes(binary.as_deref(), package, stage.path(), &shell, &id)?;
     let m = SergeBundleManifest {
         version: 1,
         build_id: id,

@@ -138,7 +138,7 @@ impl Ui {
         let view = View::root(scope);
         let shared = Rc::new(Shared {
             tree: RefCell::new(Tree::new(view.clone())),
-            theme,
+            theme: std::cell::Cell::new(theme),
             request_frame: RefCell::new(request_frame),
         });
         let root_id = shared.tree.borrow().root;
@@ -150,6 +150,24 @@ impl Ui {
             shared,
             text: RefCell::new(TextSystem::new()),
             view,
+        }
+    }
+
+    /// The theme the scene is drawn in.
+    pub fn theme(&self) -> Theme {
+        self.shared.theme.get()
+    }
+
+    /// Draws the next frames in `theme` (the OS switched between light and
+    /// dark). Styles keep theme roles, so nothing is rebuilt: only a new
+    /// frame is requested.
+    pub fn set_theme(&self, theme: Theme) {
+        if self.shared.theme.replace(theme) != theme {
+            if let Ok(mut t) = self.shared.tree.try_borrow_mut() {
+                t.dirty = true;
+            }
+            let r = self.shared.request_frame.borrow().clone();
+            r();
         }
     }
 
@@ -268,7 +286,7 @@ impl Ui {
         let mut t = self.shared.tree.borrow_mut();
         t.dirty = false;
         let mut text = self.text.borrow_mut();
-        scene::collect(&t, &mut text, &self.shared.theme)
+        scene::collect(&t, &mut text, &self.shared.theme.get())
     }
 
     fn handler(&self, id: usize, pick: impl Fn(&Handler) -> bool) -> Option<(Handler, View)> {
@@ -637,9 +655,22 @@ impl Headless {
         height: f32,
         root: impl FnOnce() -> Element,
     ) -> Headless {
+        Headless::with_theme(scope, Theme::LIGHT, width, height, root)
+    }
+
+    /// Like [`with_scope`](Self::with_scope) in `theme` (the others mount
+    /// [`Theme::LIGHT`]): theme colors in styles (`ThemeColor::Muted`) are
+    /// drawn in `theme`'s colors.
+    pub fn with_theme(
+        scope: Scope,
+        theme: Theme,
+        width: f32,
+        height: f32,
+        root: impl FnOnce() -> Element,
+    ) -> Headless {
         let exec = LocalExecutor::new(|| {});
         serge_core::install_executor(Rc::new(exec.clone()));
-        let ui = Ui::mount(scope, Theme::LIGHT, Rc::new(|| {}), root);
+        let ui = Ui::mount(scope, theme, Rc::new(|| {}), root);
         ui.resize(width, height);
         let h = Headless { ui, exec };
         h.settle();

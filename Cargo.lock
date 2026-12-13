@@ -5639,6 +5639,7 @@ version = "0.1.4"
 dependencies = [
  "hyve",
  "serde_json",
+ "serge-core",
  "serge-web-ssr",
  "sha2 0.11.1",
  "tempfile",

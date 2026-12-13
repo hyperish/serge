@@ -12,9 +12,6 @@ use crate::server::{
     CreateProject, Project, ReportRequest, build_report, create_project_rpc, list_projects,
 };
 
-/// Secondary text (readable on the light and the dark theme).
-pub const MUTED: Color = Color::hex(0x7a8190);
-
 // ---------------------------------------------------------------------------
 // Frame
 
@@ -73,7 +70,7 @@ pub fn Home() -> Element {
     ui! {
         Card { gap: 12px,
             Text { font_size: 22px, font_weight: 700, "serge playground" }
-            Text { color: MUTED, "The same Rust UI on the web (real DOM) and on the desktop (native window, CPU renderer)." }
+            Text { color: ThemeColor::Muted, "The same Rust UI on the web (real DOM) and on the desktop (native window, CPU renderer)." }
             Link { to: "/counter", "Counter — the README example" }
             Link { to: "/todos", "Todos — inputs, checkboxes, keyed lists, if-regions" }
             Link { to: "/projects", "Project editor — the docs example (needs sign-in)" }
@@ -107,7 +104,7 @@ pub fn CounterScreen() -> Element {
         Stack { gap: 12px,
             CounterCard {}
             CounterCard {}
-            Text { color: MUTED, "Each card owns its own signal; leaving the screen drops them." }
+            Text { color: ThemeColor::Muted, "Each card owns its own signal; leaving the screen drops them." }
         }
     }
 }
@@ -180,7 +177,7 @@ pub fn TodoScreen() -> Element {
                 }
             }
             Stack { layout: h_stack, gap: 8px, align: Align::Center,
-                Text { grow: 1.0, color: MUTED, "{todos.with(|v| v.iter().filter(|t| !t.done).count())} left" }
+                Text { grow: 1.0, color: ThemeColor::Muted, "{todos.with(|v| v.iter().filter(|t| !t.done).count())} left" }
                 Button {
                     text: if show_done() { "Hide done" } else { "Show done" },
                     clicked => { show_done.set(!show_done.get()); }
@@ -334,7 +331,7 @@ pub fn SavedProjects(store: Ctx<ProjectDraftStore>) -> Element {
     ui! {
         Card { gap: 10px,
             Text { font_size: 18px, font_weight: 700, "Saved projects" }
-            Text { color: MUTED, "Saved through #[server] calls. Titles are validated on the server (1–80 characters): try saving an empty one." }
+            Text { color: ThemeColor::Muted, "Saved through #[server] calls. Titles are validated on the server (1–80 characters): try saving an empty one." }
             Stack { layout: h_stack, gap: 8px, align: Align::Center,
                 Input {
                     grow: 1.0,
@@ -363,7 +360,7 @@ pub fn SavedProjects(store: Ctx<ProjectDraftStore>) -> Element {
                         }
                     }
                 }
-                Text { grow: 1.0, color: MUTED, "{report()}" }
+                Text { grow: 1.0, color: ThemeColor::Muted, "{report()}" }
             }
         }
     }
@@ -479,7 +476,7 @@ pub fn TelemetryScreen() -> Element {
     ui! {
         Card { gap: 10px,
             Text { font_size: 18px, font_weight: 700, "Realtime telemetry" }
-            Text { color: MUTED, "A producer pushes a frame sample every 16 ms into a SharedRingBuf. The canvas reads it in paint and repaints on new data; no signal per sample." }
+            Text { color: ThemeColor::Muted, "A producer pushes a frame sample every 16 ms into a SharedRingBuf. The canvas reads it in paint and repaints on new data; no signal per sample." }
             RealtimeTelemetry { ring_buf: ring.clone() }
             Text { "Load {load() * 100.0:.0}%  ·  {samples()} samples" }
             Slider { range: 0.0..=1.0, value: load(), changed(v) => { load.set(v); } }
@@ -501,7 +498,7 @@ pub fn Login(auth: Ctx<AuthState>, session: Ctx<PlaygroundSession>) -> Element {
     ui! {
         Card { gap: 10px,
             Text { font_size: 18px, font_weight: 700, "Sign in" }
-            Text { color: MUTED, "Sign in to the shared playground demo account to save projects." }
+            Text { color: ThemeColor::Muted, "Sign in to the shared playground demo account to save projects." }
             Button {
                 text: "Sign in", disabled: busy(),
                 clicked => async move {

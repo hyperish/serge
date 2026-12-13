@@ -15,9 +15,13 @@
      - 템플릿에 굽는 스타일도 덮어쓴 속성의 inline뿐이라 테마와 무관해집니다. 구운 값에는 소스 리터럴 말고도 `01-dx-and-dsl.md` "여러 마디 경로"의 항목 경로와 `asset!`이 있습니다. 구운 값이 모두 소스 리터럴인 자리는 이 절 1번이 처음 적은 대로 골격 HTML을 컴파일 때 만들 수 있게 됩니다. 항목 경로와 `asset!`의 값은 `ui!` 매크로가 알 수 없으므로, 그런 자리는 첫 마운트 때 만듭니다. 다만 매크로가 골격을 내도록 바꾸는 일은 이번 계획([`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site))에 넣지 않았고, 그때까지는 첫 마운트 때 만드는 지금 방식을 씁니다.
      - 네이티브는 장면을 모을 때(§1.2의 3번) 토큰을 현재 테마의 색으로 풀므로, 테마가 바뀌면 다시 그리기만 하면 됩니다.
      - 2026-12-07의 `ThemeColor` 시제품에서는 타입 계층만 가져옵니다(확정, 2026-12-08). 그 시제품이 토큰을 구체 색으로 풀고 하이드레이션 때 다시 칠하던 방식은 쓰지 않습니다.
-   - **지금 코드 (41dea66)**: 위 모델은 아직 구현되지 않았습니다. `Style::to_css`가 노드마다 테마로 푼 선언을 모두 씁니다(무조건 16개, `min-width`·`max-width`는 조건부. `crates/serge-style/src/lib.rs:326-374`). 색은 `rgba(…)` 고정값이고, `--serge-*` 변수는 wasm이 주입하는 기본 CSS의 규칙만 읽습니다(`crates/serge-web-dom/src/lib.rs:42-102`). 그 주입은 마운트 때 한 번이며(같은 파일 203-204), `#serge-style`이 이미 있으면 건너뜁니다(같은 파일 85). SSG는 늘 라이트 테마로 렌더하고(`crates/serge/src/lib.rs:272`), 하이드레이션은 받아들인 노드의 `style`을 클라이언트의 테마로 다시 씁니다(`crates/serge-web-dom/src/lib.rs:639, 697-706`).
+   - **지금 코드 (M2, 2026-12-14)**: 위 모델이 들어왔습니다.
+     - 노드에는 kind 클래스와 `ui!`가 정한 속성의 선언만 있고(`serge_style::props_css`), 역할은 `var(--serge-…)`, 옅은 역할은 `color-mix()`로 나갑니다. kind 기본값은 `Kind::base_props`(`crates/serge-core/src/element.rs`)에서 만든 `serge.css`의 규칙입니다(`crates/serge-core/src/css.rs`).
+     - `serge.css`는 변수 블록(라이트, `prefers-color-scheme: dark`, `[data-theme="light"|"dark"]`, `@media print`의 라이트), 문서용 기본 CSS(`box-sizing`, `overflow-wrap: anywhere`, `:focus-visible`, `100dvh`, 고정폭 글꼴의 한글 대체 글꼴), 모든 위젯 클래스의 기본 규칙(`min-width: 0`), kind 규칙, `:hover`·`:focus` 같은 상호작용 규칙 순입니다. 프로덕션 빌드가 앱의 내보내기 실행 파일에서 받아(§3.3의 `SERGE_EXPORT_STYLE`) `/assets/<sha256>/serge.css`로 쓰고, 모든 페이지의 `</head>` 앞에 `<link rel="stylesheet" id="serge-style">`와 `<meta name="color-scheme" content="light dark">`를 넣습니다(`crates/serge-web-dev/src/production.rs`). wasm은 `#serge-style`이 없을 때만 같은 글을 `<style>`로 주입합니다(dev 서버, 내보내기 실행 파일이 없는 CSR 앱).
+     - 같은 바이트를 위해 SSR은 속성을 DOM이 받는 순서로 쓰고(템플릿에 드는 것 먼저, `serge_core::shape::in_template`), DOM이 반응 영역에 두는 주석 표시(`<!--region-->`, `<!--for-->`, `<!--item-->`)도 씁니다. 하이드레이션은 서버의 표시를 지우고 마운트가 같은 자리에 새로 두며, `style`은 값이 다를 때만 씁니다. 입력의 값과 체크 상태는 DOM도 속성으로 함께 써서 서버 HTML과 같게 직렬화됩니다.
+     - 구운 값은 아직 소스 리터럴뿐입니다(`01-dx-and-dsl.md` "여러 마디 경로").
 2. **클라이언트 DOM 마운트 및 수술적 패칭 (`serge-web-dom`)**: 최초 마운트 시 `<template>` 노드를 `cloneNode(true)`로 복제하고, 시그널 변경 시 가상 DOM 전체 비교 없이 해당 DOM 텍스트·속성만 즉시 갱신합니다.
-   - **Phase 1 프로토타입 (2026-11-25)**: 동적 프로퍼티마다 효과 하나로 그 텍스트·속성만 갱신하고, `if` 영역과 키 있는 `for` 목록은 주석 마커 사이에서 갱신합니다(값이 같은 항목은 DOM 노드를 옮김). 스타일은 `serge-style`이 낸 인라인 선언과 테마 CSS 변수입니다. 이 스타일 출력은 위 [스타일 모델](#style-model)(제안, 2026-12-08)로 바뀝니다.
+   - **Phase 1 프로토타입 (2026-11-25)**: 동적 프로퍼티마다 효과 하나로 그 텍스트·속성만 갱신하고, `if` 영역과 키 있는 `for` 목록은 주석 마커 사이에서 갱신합니다(값이 같은 항목은 DOM 노드를 옮김). 스타일은 `serge-style`이 낸 인라인 선언과 테마 CSS 변수였고, 위 [스타일 모델](#style-model)로 바뀌었습니다(M2, 2026-12-14).
    - **템플릿 복제 (제안, 2026-11-25)**: `ui!`에 적힌 위젯은 자리마다 템플릿 하나를 둡니다. 템플릿은 그 자리에서 처음 만든 위젯으로 만든 분리된 원본 노드로, 소스 리터럴인 스타일·속성·`web::` 속성을 굽고, 같은 `ui!` 안에 바로 적힌 자식 위젯을 중첩해 담고, 그 밖의 자식(`if`·`for`·`{expr}`·컴포넌트) 자리에는 빈 주석을 둡니다. 이후 그 자리의 위젯은 원본을 `cloneNode(true)`로 복제한 뒤 구워지지 않은 프로퍼티·핸들러·자식만 채웁니다. 입력의 값과 체크 상태처럼 HTML 속성이 아니라 살아 있는 프로퍼티인 값은 굽지 않습니다. 코드로 만든 위젯(자리 없음)은 DOM 호출로 만듭니다. `for` 목록 항목은 항목 수와 상관없이 원소 생성 없이 복제됩니다(100행 목록: 원소 생성 6번, 복제 101번, `crates/serge/tests/web.rs`).
 3. **스트리밍 SSR & Hydration (`serge-web-ssr`)**: `orbic` 백엔드와 결합 시 비동기 리소스가 준비되는 대로 HTML 청크와 직렬화된 상태(`hyve-serde`)를 스트리밍하고 클라이언트에서 이벤트·시그널만 복원합니다.
    - <a id="link-href"></a>**링크 대상 (제안, 2026-12-02)**: `Link`의 `to`는 앱 라우트입니다. 웹 타깃에서 서버 HTML과 DOM은 같은 함수 `serge_core::link_href`로 `<a>`의 `href`를 정하므로, 하이드레이션 전후의 값이 같습니다. 스킴은 브라우저와 같게 [WHATWG URL 파서](https://url.spec.whatwg.org/#concept-basic-url-parser)대로 읽습니다. 앞뒤의 C0 제어 문자와 공백(U+0000~U+0020)을 떼고 탭·LF·CR(U+0009·U+000A·U+000D)을 모두 지운 뒤, ASCII 영문자로 시작해 영숫자·`+`·`-`·`.`만 이어지다 `:`를 만나면 그 앞이 스킴입니다(대소문자 무시). 스킴이 없는 값(`notes/1`, `about`, `/projects/7?tab=a`, `?tab=a`, `#top`)과 `http`·`https`·`mailto`·`tel` 스킴만 `href`가 되고, 정리한 그 값이 그대로 나갑니다. 그 밖의 스킴(`javascript:`·`data:`·`vbscript:`·`blob:`·`file:` 등)은 `href` 없이 그리며 DOM은 있던 `href`를 지웁니다. 그 링크는 활성화해도 아무 주소도 열지 않고, 값이 데이터에서 올 수 있으므로 오류나 패닉은 내지 않습니다. 거부 목록이 아니라 허용 목록인 이유는, 하이드레이션 전의 클릭처럼 앱이 가로채지 못하는 활성화에서는 브라우저가 `href`를 그대로 따르고, 모르는 스킴은 운영체제에 등록된 프로토콜 처리기를 띄울 수 있어 이름을 나열해서는 닫히지 않기 때문입니다. 브라우저처럼 `a:b`나 `localhost:3000/x`도 스킴이 있는 값이므로, 상대 경로로 쓰려면 `./a:b`처럼 적습니다. 하이드레이션 뒤 어느 클릭을 라우터가 처리하는지는 아래 링크 활성화(제안, 2026-12-08)가 정합니다(2026-12-02에는 "수정키 없는 클릭은 하이드레이션 뒤 라우터가 처리하므로, 외부 주소로의 이동은 이 계약 밖"으로 두었음). 네이티브 타깃은 `to`를 접근성 트리의 링크 URL(AccessKit `set_url`)에 그대로 넘기며 이 `href` 판정을 쓰지 않습니다. `to`를 라우터로 보낼지는 아래 링크 활성화가 정합니다(2026-12-02에는 `to`를 "라우터와 접근성 트리의 링크 URL"에 넘긴다고 두었음).
@@ -251,7 +255,8 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 
 **v1 (지금 코드, 41dea66).** 빌더는 `SERGE_EXPORT_OUTPUT`에 결과 파일 경로를 주고 실행 파일을 돌립니다(`crates/serge-web-dev/src/production.rs:222-244`).
 - `SERGE_EXPORT_PATH`가 없으면 앱은 `[패턴, 보호 여부]` 쌍의 JSON 배열을 씁니다(`crates/serge/src/lib.rs:274-278`).
-- 있으면 그 경로의 `#serge-root` 안쪽 HTML을 라이트 테마로 렌더해 씁니다(같은 파일 270-272).
+- 있으면 그 경로의 `#serge-root` 안쪽 HTML을 렌더해 씁니다(같은 파일 270-272). M2부터 렌더는 테마를 받지 않습니다.
+- `SERGE_EXPORT_STYLE`이 있으면 앱 팔레트의 `serge.css`를 씁니다(M2, 2026-12-14, `crates/serge/src/lib.rs`의 `export_page`). 팔레트가 대비 검사(`01-dx-and-dsl.md` "앱 팔레트")를 지나지 못하면 모자란 짝을 적고 실패합니다. 이 변수를 모르는 이전 serge의 앱은 라우트 목록을 쓰므로, 빌더는 결과가 `serge.css`의 머리글로 시작할 때만 링크합니다. 빌더가 자기 serge로 만들지 않는 것은, 미리 빌드한 `hyve-serge`가 다른 serge에 고정된 앱을 빌드하면 kind 규칙이 그 앱의 위젯과 어긋나기 때문입니다.
 - 빌더는 SSG 경로마다 프로세스를 하나씩 띄웁니다(`production.rs:305`). 결과에는 버전, head, 상태 코드가 없습니다.
 
 **v2.** 빌더는 v2를 요청하는 표시, Cargo 덮어쓰기 목록(§3.2), `site.origin`(§3.4)을 넘겨 프로세스를 한 번만 띄웁니다. 앱은 그 프로세스 안에서 라우트 목록과 모든 경로의 렌더 결과를 씁니다.
@@ -262,6 +267,7 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
   - canonical 절대 URL과 noindex 여부. 정적 export는 `sitemap.xml`을 쓸 때 태그를 다시 읽지 않고 이 값을 씁니다(§3.6).
   - `#serge-root` 안쪽 HTML. 렌더는 테마를 받지 않습니다([스타일 모델](#style-model)).
   - 이 경로로 301 리다이렉트할 옛 경로 목록. 문서 front matter의 `redirect_from`에서 오고, 정적 export의 `_redirects`가 됩니다(§3.6).
+- **스타일시트**: 앱의 `serge.css`입니다. v1에서는 `SERGE_EXPORT_STYLE`로 따로 묻습니다(위, M2).
 - **에셋 채널**: export하면서 만든 파일(생성한 이미지·데이터 등)을 번들에 싣는 길입니다.
   - 앱은 빌더가 준 폴더에 파일을 쓰고, 이름과 미디어 타입을 결과에 적습니다.
   - URL은 내용으로 정해지는 `/assets/<sha256>/<이름>`이므로, 앱이 같은 렌더 안에서 그 URL을 페이지에 적을 수 있습니다.

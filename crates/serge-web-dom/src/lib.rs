@@ -12,8 +12,11 @@
 //! patched with only its other properties, handlers and children. Widgets
 //! built in code are created with DOM calls.
 //!
-//! Phase 1 prototype limit: the theme is chosen once from
-//! `prefers-color-scheme`.
+//! The markup is the same in every theme: widgets carry their kind's class
+//! and only the style properties `ui!` set, with theme colors as CSS
+//! variables. The page's `serge.css` (linked by the production build,
+//! injected here only when the page has none) picks light or dark from the
+//! OS, or from `[data-theme]`.
 #![cfg(target_arch = "wasm32")]
 
 mod canvas;
@@ -28,43 +31,21 @@ use std::rc::Rc;
 
 use hyve::Scope;
 use hyve::state::{Signal, effect, on_cleanup, untrack};
+use serge_core::css::{STYLESHEET_ID, stylesheet};
 use serge_core::paint::track_frame_sources;
-use serge_core::shape::{input_attribute, number_attribute, progress_fill_style};
+use serge_core::shape::{
+    ITEM_MARKER, LIST_MARKER, REGION_MARKER, in_template, input_attribute, number_attribute,
+    progress_fill_style, web_in_template,
+};
 use serge_core::{
     Attr, AttrValue, Element, Handler, Kind, Node, PaintCtx, Part, Prop, Rect, Site, View, Widget,
 };
-use serge_style::Theme;
+use serge_style::{Palette, Theme, ThemeColor};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, HtmlElement, HtmlInputElement};
 
 pub use exec::WebExecutor;
-
-const BASE_CSS: &str = r#"
-html, body { margin: 0; padding: 0; }
-body {
-  background: var(--serge-background); color: var(--serge-text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
-  font-size: 16px; line-height: 1.25; -webkit-font-smoothing: antialiased;
-}
-#serge-root { display: flex; flex-direction: column; min-height: 100vh; box-sizing: border-box; }
-.serge-text, .serge-button, .serge-link, .serge-checkbox span { white-space: pre-wrap; }
-.serge-button { cursor: pointer; font: inherit; line-height: 1.25; }
-.serge-button:hover { filter: brightness(1.08); }
-.serge-button:active { filter: brightness(0.92); }
-.serge-button:disabled { opacity: 0.5; cursor: default; filter: none; }
-.serge-input { font: inherit; outline: none; }
-.serge-input:focus { border-color: var(--serge-primary) !important; box-shadow: 0 0 0 1px var(--serge-primary); }
-.serge-input::placeholder { color: var(--serge-muted); }
-.serge-slider { accent-color: var(--serge-primary); margin: 0; cursor: pointer; }
-.serge-checkbox { cursor: pointer; user-select: none; }
-.serge-checkbox input { accent-color: var(--serge-primary); width: 18px; height: 18px; margin: 0; cursor: pointer; }
-.serge-link { cursor: pointer; text-decoration: none; }
-.serge-link:hover { text-decoration: underline; }
-.serge-progress > div { height: 100%; border-radius: inherit; background: var(--serge-primary); }
-.serge-canvas { position: relative; min-width: 0; }
-.serge-canvas > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-"#;
 
 fn document() -> Document {
     web_sys::window()
@@ -72,7 +53,7 @@ fn document() -> Document {
         .expect("serge: no document")
 }
 
-/// The theme the page prefers.
+/// The built-in theme the page prefers (`prefers-color-scheme`).
 pub fn preferred_theme() -> Theme {
     let dark = web_sys::window()
         .and_then(|w| w.match_media("(prefers-color-scheme: dark)").ok().flatten())
@@ -80,23 +61,17 @@ pub fn preferred_theme() -> Theme {
     if dark { Theme::DARK } else { Theme::LIGHT }
 }
 
-/// Adds the base stylesheet and theme variables once.
-fn install_styles(theme: &Theme) {
+/// Adds `serge.css` for `palette` unless the page has it: the production
+/// build links it in every page's head (`<link id="serge-style">`), so this
+/// is the fallback for pages without one (the dev server, a custom shell).
+fn install_styles(palette: &Palette) {
     let doc = document();
-    if doc.get_element_by_id("serge-style").is_some() {
+    if doc.get_element_by_id(STYLESHEET_ID).is_some() {
         return;
     }
     let style = doc.create_element("style").expect("style");
-    style.set_id("serge-style");
-    style.set_text_content(Some(&format!(
-        ":root {{ {} color-scheme: {}; }}\n{BASE_CSS}",
-        theme.css_variables(),
-        if theme.background.r < 128 {
-            "dark"
-        } else {
-            "light"
-        }
-    )));
+    style.set_id(STYLESHEET_ID);
+    style.set_text_content(Some(&stylesheet(palette)));
     if let Some(head) = doc.head() {
         let _ = head.append_child(&style);
     }
@@ -104,7 +79,6 @@ fn install_styles(theme: &Theme) {
 
 struct Ctx {
     doc: Document,
-    theme: Theme,
     /// Templates by place (`Site` address).
     templates: RefCell<HashMap<usize, web_sys::Element>>,
     prerendered: RefCell<VecDeque<web_sys::Element>>,
@@ -171,6 +145,16 @@ fn install_executor() {
     }
 }
 
+/// The server-rendered widget elements in `root`.
+fn server_nodes(root: &web_sys::Element) -> VecDeque<web_sys::Element> {
+    let nodes = root
+        .query_selector_all("[data-serge-node]")
+        .expect("fixed selector");
+    (0..nodes.length())
+        .filter_map(|i| nodes.item(i)?.dyn_into().ok())
+        .collect()
+}
+
 fn prerendered(root: &web_sys::Element) -> VecDeque<web_sys::Element> {
     if !root.has_attribute("data-serge-prerendered") {
         return VecDeque::new();
@@ -186,28 +170,88 @@ fn prerendered(root: &web_sys::Element) -> VecDeque<web_sys::Element> {
         root.set_text_content(None);
         return VecDeque::new();
     }
-    let nodes = root
-        .query_selector_all("[data-serge-node]")
-        .expect("fixed selector");
-    (0..nodes.length())
-        .filter_map(|i| nodes.item(i)?.dyn_into().ok())
-        .collect()
+    server_nodes(root)
 }
 
-/// Mounts `root()` into `container` under `scope`.
+/// Mounts `root()` into `container` under `scope`. Colors follow the page's
+/// theme: the OS's light or dark, or `[data-theme]`.
 pub fn mount(
     container: &web_sys::Element,
     scope: Scope,
     root: impl FnOnce() -> Element,
 ) -> Mounted {
+    install_styles(&Palette::DEFAULT);
+    let server = prerendered(container);
+    mount_in(container, scope, server, root)
+}
+
+/// Like [`mount`] in `theme`: `container` gets `theme`'s CSS variables, so
+/// theme colors in styles (`ThemeColor::Muted`) are `theme`'s inside it.
+/// The markup inside is the same as in any other theme. Unmounting removes
+/// the variables.
+pub fn mount_with_theme(
+    container: &web_sys::Element,
+    scope: Scope,
+    theme: Theme,
+    root: impl FnOnce() -> Element,
+) -> Mounted {
+    install_styles(&Palette::DEFAULT);
+    let server = prerendered(container);
+    let html: &HtmlElement = container.unchecked_ref();
+    let style = html.style();
+    let names: Vec<String> = ThemeColor::ALL
+        .iter()
+        .map(|t| format!("--serge-{}", t.name()))
+        .collect();
+    for (name, t) in names.iter().zip(ThemeColor::ALL) {
+        let _ = style.set_property(name, &theme.css_color(t));
+    }
+    let _ = style.set_property(
+        "color-scheme",
+        if theme.is_dark() { "dark" } else { "light" },
+    );
+    let m = mount_in(container, scope, server, root);
+    let style = style.clone();
+    m.view.owner().with(|| {
+        on_cleanup(move || {
+            for name in names.iter().map(String::as_str).chain(["color-scheme"]) {
+                let _ = style.remove_property(name);
+            }
+        })
+    });
+    m
+}
+
+/// Mounts `root()` into `container`, adopting the server-rendered HTML
+/// already in it (what `serge::ssr::render_element` wrote for the same
+/// tree) instead of building new elements, as a page whose build matches
+/// does. For tests of hydration.
+pub fn hydrate(
+    container: &web_sys::Element,
+    scope: Scope,
+    root: impl FnOnce() -> Element,
+) -> Mounted {
+    install_styles(&Palette::DEFAULT);
+    let server = server_nodes(container);
+    mount_in(container, scope, server, root)
+}
+
+fn mount_in(
+    container: &web_sys::Element,
+    scope: Scope,
+    server: VecDeque<web_sys::Element>,
+    root: impl FnOnce() -> Element,
+) -> Mounted {
     install_executor();
-    let theme = preferred_theme();
-    install_styles(&theme);
+    if !server.is_empty() {
+        // The server's region markers: mounting puts its own in the same
+        // places.
+        remove_comments(container);
+    }
     let cx = Rc::new(Ctx {
         doc: document(),
-        theme,
         templates: RefCell::default(),
-        prerendered: RefCell::new(prerendered(container)),
+        prerendered: RefCell::new(server),
         counts: std::cell::Cell::new((0, 0)),
     });
     let view = View::root(scope);
@@ -229,6 +273,19 @@ pub fn mount(
         view,
         root: container.clone(),
         cx,
+    }
+}
+
+/// Removes every comment under `node`.
+fn remove_comments(node: &web_sys::Node) {
+    let mut child = node.first_child();
+    while let Some(c) = child {
+        child = c.next_sibling();
+        if c.node_type() == web_sys::Node::COMMENT_NODE {
+            let _ = node.remove_child(&c);
+        } else if c.node_type() == web_sys::Node::ELEMENT_NODE {
+            remove_comments(&c);
+        }
     }
 }
 
@@ -265,6 +322,7 @@ pub fn run(app: serge_router::Assembled) {
     on_pop.forget();
     let scope = app.scope.clone();
     let root = page_root();
+    install_styles(&app.palette);
     let mounted = mount(&root, scope, move || app.element());
     std::mem::forget(mounted);
 }
@@ -382,7 +440,7 @@ fn mount_node(
         }
         Node::Widget(w) => mount_widget(cx, *w, parent, before, view),
         Node::Region(f) => {
-            let (_, end) = markers(cx, parent, before, "region");
+            let (_, end) = markers(cx, parent, before, REGION_MARKER);
             let (cx, v, parent) = (cx.clone(), view.clone(), parent.clone());
             effect(move || {
                 v.enter(|| {
@@ -393,7 +451,7 @@ fn mount_node(
             });
         }
         Node::Keyed(k) => {
-            let (_, end) = markers(cx, parent, before, "for");
+            let (_, end) = markers(cx, parent, before, LIST_MARKER);
             type Entry = (View, web_sys::Node, web_sys::Node, Rc<dyn std::any::Any>);
             let items: Rc<RefCell<HashMap<u64, Entry>>> = Rc::default();
             let (cx, v, parent) = (cx.clone(), view.clone(), parent.clone());
@@ -418,7 +476,8 @@ fn mount_node(
                             None => {
                                 let build = item.build;
                                 let iv = v.owner().with(|| v.child());
-                                let (s, e) = iv.run(|| markers(&cx, &parent, Some(&end), "item"));
+                                let (s, e) =
+                                    iv.run(|| markers(&cx, &parent, Some(&end), ITEM_MARKER));
                                 let el = untrack(|| iv.run(build));
                                 iv.run(|| {
                                     untrack(|| mount_node(&cx, el.0, &parent, Some(&e), &iv))
@@ -536,22 +595,16 @@ fn has_inner(kind: Kind, el: &web_sys::Element) -> bool {
         .all(|(i, n)| nth_element(el, i).is_some_and(|c| c.tag_name().eq_ignore_ascii_case(n.tag)))
 }
 
-/// Whether attribute `i` is in its place's template: a source literal
-/// that is not overridden later and lives in HTML (cloned with the node),
-/// not in a live property (an input's value, a checkbox's state).
-fn baked_attr(kind: Kind, attrs: &[(Attr, Prop<AttrValue>)], i: usize) -> bool {
-    let (a, p) = &attrs[i];
-    let html = match a {
-        Attr::InputText | Attr::Checked => false,
-        Attr::Value => kind == Kind::ProgressBar,
-        _ => true,
-    };
-    html && p.is_const() && !attrs[i + 1..].iter().any(|(b, _)| b == a)
-}
-
-fn baked_web(web: &[(&'static str, Prop<String>)], i: usize) -> bool {
-    let (n, p) = &web[i];
-    p.is_const() && !web[i + 1..].iter().any(|(m, _)| m == n)
+/// Sets the inline style to `css` when it differs; an empty one removes
+/// the attribute.
+fn set_style(el: &web_sys::Element, css: &str) {
+    if css.is_empty() {
+        if el.has_attribute("style") {
+            let _ = el.remove_attribute("style");
+        }
+    } else if el.get_attribute("style").as_deref() != Some(css) {
+        let _ = el.set_attribute("style", css);
+    }
 }
 
 fn set_web(el: &web_sys::Element, class: &str, name: &str, v: &str) {
@@ -574,16 +627,15 @@ fn skeleton(cx: &Ctx, w: &Widget, site: &Site) -> web_sys::Element {
     let (_, class) = w.kind.html();
     let parts = parts(w.kind, &el);
     if w.style.iter().all(Prop::is_const) {
-        let css = untrack(|| Widget::resolve_style(w.kind, &cx.theme, &w.style).to_css());
-        let _ = el.set_attribute("style", &css);
+        set_style(&el, &untrack(|| Widget::style_css(&w.style)));
     }
     for (i, (a, p)) in w.attrs.iter().enumerate() {
-        if baked_attr(w.kind, &w.attrs, i) {
+        if in_template(w.kind, &w.attrs, i) {
             set_attr(&el, &parts, *a, &p.get());
         }
     }
     for (i, (name, p)) in w.web.iter().enumerate() {
-        if baked_web(&w.web, i) {
+        if web_in_template(&w.web, i) {
             set_web(&el, class, name, &p.get());
         }
     }
@@ -673,77 +725,85 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
     let parts = Rc::new(parts(kind, el));
     let cloned = site.is_some();
 
-    // Style: inline declarations, recomputed when a dynamic property changes.
-    let theme = cx.theme;
-    let apply_style = {
-        let html = html.clone();
-        move |css: String| {
-            let _ = html.set_attribute("style", &css);
-        }
-    };
-    if cloned && style.iter().all(Prop::is_const) {
-        // In the template.
-    } else if style.iter().any(Prop::is_dynamic) {
-        let v = view.clone();
-        effect(move || {
-            v.enter(|| apply_style(Widget::resolve_style(kind, &theme, &style).to_css()))
-        });
-    } else {
-        apply_style(Widget::resolve_style(kind, &theme, &style).to_css());
-    }
-
-    // Attributes.
+    // Style and attributes in the order server rendering writes them
+    // (`serge_core::shape::in_template`): what a template holds, then the
+    // rest. A clone has the first part from its template.
     let text_target =
         if children.is_empty() && attrs.iter().filter(|(a, _)| *a == Attr::Text).count() == 1 {
             parts.text.as_ref()
         } else {
             None
         };
-    let baked: Vec<bool> = (0..attrs.len())
-        .map(|i| cloned && baked_attr(kind, &attrs, i))
+    let style_in_template = style.iter().all(Prop::is_const);
+    let attr_first: Vec<bool> = (0..attrs.len())
+        .map(|i| in_template(kind, &attrs, i))
         .collect();
-    for ((a, p), baked) in attrs.into_iter().zip(baked) {
-        if baked {
+    let web_first: Vec<bool> = (0..web.len()).map(|i| web_in_template(&web, i)).collect();
+    let mut attrs: Vec<_> = attrs.into_iter().map(Some).collect();
+    let mut web: Vec<_> = web.into_iter().map(Some).collect();
+    let style = Rc::new(style);
+    // Inline style: only the properties `ui!` set, the same in every theme,
+    // written when it differs (an adopted element keeps the server's).
+    let apply_style = |html: &HtmlElement| {
+        let style = style.clone();
+        if style.iter().any(Prop::is_dynamic) {
+            let (v, html) = (view.clone(), html.clone());
+            effect(move || v.enter(|| set_style(&html, &Widget::style_css(&style))));
+        } else {
+            set_style(html, &Widget::style_css(&style));
+        }
+    };
+    for first in [true, false] {
+        if first && cloned {
             continue;
         }
-        if a == Attr::Text
-            && let (Some(target), Prop::Dynamic(read)) = (text_target, &p)
-        {
-            let mut slot = text::TextSlot::adopt(target, &cx.doc);
-            let read = read.clone();
-            let view = view.clone();
-            effect(move || view.enter(|| slot.rebuild(read())));
-            continue;
+        if style_in_template == first {
+            apply_style(&html);
         }
-        let set = {
-            let el = el.clone();
-            let parts = parts.clone();
-            move |v: AttrValue| set_attr(&el, &parts, a, &v)
-        };
-        match p {
-            Prop::Static(v) | Prop::Const(v) => set(v),
-            Prop::Dynamic(f) => {
-                let v = view.clone();
-                effect(move || v.enter(|| set(f())));
+        for (i, slot) in attrs.iter_mut().enumerate() {
+            if attr_first[i] != first {
+                continue;
+            }
+            let Some((a, p)) = slot.take() else { continue };
+            if a == Attr::Text
+                && let (Some(target), Prop::Dynamic(read)) = (text_target, &p)
+            {
+                let mut slot = text::TextSlot::adopt(target, &cx.doc);
+                let read = read.clone();
+                let view = view.clone();
+                effect(move || view.enter(|| slot.rebuild(read())));
+                continue;
+            }
+            let set = {
+                let el = el.clone();
+                let parts = parts.clone();
+                move |v: AttrValue| set_attr(&el, &parts, a, &v)
+            };
+            match p {
+                Prop::Static(v) | Prop::Const(v) => set(v),
+                Prop::Dynamic(f) => {
+                    let v = view.clone();
+                    effect(move || v.enter(|| set(f())));
+                }
             }
         }
-    }
-    let baked: Vec<bool> = (0..web.len())
-        .map(|i| cloned && baked_web(&web, i))
-        .collect();
-    for ((name, p), baked) in web.into_iter().zip(baked) {
-        if baked {
-            continue;
-        }
-        let set = {
-            let el = el.clone();
-            move |v: String| set_web(&el, class, name, &v)
-        };
-        match p {
-            Prop::Static(v) | Prop::Const(v) => set(v),
-            Prop::Dynamic(f) => {
-                let v = view.clone();
-                effect(move || v.enter(|| set(f())));
+        for (i, slot) in web.iter_mut().enumerate() {
+            if web_first[i] != first {
+                continue;
+            }
+            let Some((name, p)) = slot.take() else {
+                continue;
+            };
+            let set = {
+                let el = el.clone();
+                move |v: String| set_web(&el, class, name, &v)
+            };
+            match p {
+                Prop::Static(v) | Prop::Const(v) => set(v),
+                Prop::Dynamic(f) => {
+                    let v = view.clone();
+                    effect(move || v.enter(|| set(f())));
+                }
             }
         }
     }
@@ -848,31 +908,42 @@ fn set_attr(el: &web_sys::Element, parts: &Parts, a: Attr, v: &AttrValue) {
             .as_ref()
             .unwrap_or(el)
             .set_text_content(Some(v.as_str())),
+        // Live state is the property; the attribute is written too, so the
+        // element serializes as server rendering wrote it.
         Attr::Checked => {
             if let Some(i) = input {
+                if v.as_bool() != i.has_attribute("checked") {
+                    let _ = i.toggle_attribute("checked");
+                }
                 i.set_checked(v.as_bool());
             }
         }
         Attr::Value if parts.fill.is_some() => {
             if let Some(fill) = &parts.fill {
-                let _ = fill.set_attribute("style", &progress_fill_style(v.as_num()));
+                set_style(fill, &progress_fill_style(v.as_num()));
             }
         }
         Attr::InputText => {
-            if let Some(i) = input
-                && i.value() != v.as_str()
-            {
-                i.set_value(v.as_str());
+            if let Some(i) = input {
+                if i.get_attribute("value").as_deref() != Some(v.as_str()) {
+                    let _ = i.set_attribute("value", v.as_str());
+                }
+                if i.value() != v.as_str() {
+                    i.set_value(v.as_str());
+                }
             }
         }
         Attr::Placeholder => {
             if let Some(i) = input {
-                i.set_placeholder(v.as_str());
+                let _ = i.set_attribute("placeholder", v.as_str());
             }
         }
         Attr::Value => {
             if let Some(i) = input {
                 let s = number_attribute(a, v.as_num());
+                if i.get_attribute("value").as_deref() != Some(s.as_str()) {
+                    let _ = i.set_attribute("value", &s);
+                }
                 if i.value() != s {
                     i.set_value(&s);
                 }

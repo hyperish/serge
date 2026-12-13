@@ -223,7 +223,10 @@ fn draw(
     let hovered = tree.hover == Some(id);
     let pressed = tree.pressed == Some(id) && hovered;
     let disabled = n.flag(Attr::Disabled);
-    let mut bg = s.background;
+    // Theme roles become this window's colors here, so a theme change only
+    // needs a new frame.
+    let fg = s.color.resolve(theme);
+    let mut bg = s.background.resolve(theme);
     if kind == Kind::Button && !disabled {
         if pressed {
             bg = bg.mix(Color::BLACK, 0.18);
@@ -243,9 +246,9 @@ fn draw(
     }
     let focused = tree.focus == Some(id);
     let (bw, bc) = if focused && n.focusable() {
-        (2.0, theme.primary)
+        (2.0, theme.focus)
     } else {
-        (px(s.border_width), s.border_color)
+        (px(s.border_width), s.border_color.resolve(theme))
     };
     if bw > 0.0 && bc.a > 0 {
         out.push(ScenePrimitive::Border {
@@ -262,11 +265,11 @@ fn draw(
         Kind::View | Kind::Stack | Kind::Card => {}
         Kind::Text | Kind::Link => {
             let l = text.layout_ref(n.text(), size, weight, Some(c.width.max(1.0)));
-            out.extend(l.primitives(Point::new(c.x, c.y), s.color));
+            out.extend(l.primitives(Point::new(c.x, c.y), fg));
             if kind == Kind::Link && hovered {
                 out.push(ScenePrimitive::Quad {
                     rect: Rect::new(c.x, c.y + l.height - 2.0, l.width, 1.0),
-                    color: s.color,
+                    color: fg,
                     radius: 0.0,
                 });
             }
@@ -277,11 +280,7 @@ fn draw(
                 c.x + (c.width - l.width) / 2.0,
                 c.y + (c.height - l.height) / 2.0,
             );
-            let color = if disabled {
-                s.color.with_alpha(0.6)
-            } else {
-                s.color
-            };
+            let color = if disabled { fg.with_alpha(0.6) } else { fg };
             out.extend(l.primitives(origin, color));
         }
         Kind::Input => {
@@ -291,7 +290,7 @@ fn draw(
             out.push(ScenePrimitive::PushClip(c));
             out.extend(l.primitives(
                 Point::new(c.x, y),
-                if placeholder { theme.muted } else { s.color },
+                if placeholder { theme.muted } else { fg },
             ));
             if focused {
                 let x = if placeholder {
@@ -301,7 +300,7 @@ fn draw(
                 };
                 out.push(ScenePrimitive::Quad {
                     rect: Rect::new(x, y + 2.0, 1.5, (l.height - 4.0).max(8.0)),
-                    color: s.color,
+                    color: fg,
                     radius: 0.0,
                 });
             }
@@ -340,7 +339,7 @@ fn draw(
             }
             let x = c.x + CHECK + px(s.gap);
             let l = text.layout_ref(n.text(), size, weight, Some((c.right() - x).max(1.0)));
-            out.extend(l.primitives(Point::new(x, c.y + (c.height - l.height) / 2.0), s.color));
+            out.extend(l.primitives(Point::new(x, c.y + (c.height - l.height) / 2.0), fg));
         }
         Kind::Slider => {
             let (lo, hi) = (n.num(Attr::Min, 0.0), n.num(Attr::Max, 1.0));

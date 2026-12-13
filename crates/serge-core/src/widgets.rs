@@ -5,7 +5,7 @@
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
-use serge_style::{Align, Color, Layout, Length, StyleProp};
+use serge_style::{Align, Layout, Length, StyleColor, StyleProp};
 
 use crate::builder::{Build, IntoProp};
 use crate::element::{Attr, AttrValue, Cursor, Element, Handler, Kind, Node, Prop, Widget};
@@ -58,20 +58,24 @@ pub trait Styled: Sized {
     fn layout(self, v: impl IntoProp<Layout>) -> Self {
         self.__style(v, StyleProp::Layout)
     }
-    /// Cross-axis alignment (`start`, `center`, `end`, `stretch`).
+    /// Cross-axis alignment: `Align::Start`, `Align::Center`, `Align::End`
+    /// or `Align::Stretch` (containers stretch by default).
     fn align(self, v: impl IntoProp<Align>) -> Self {
         self.__style(v, StyleProp::Align)
     }
-    /// Main-axis alignment (`start`, `center`, `end`, `space_between`).
+    /// Main-axis alignment: `Align::Start` (containers' default),
+    /// `Align::Center`, `Align::End` or `Align::SpaceBetween`.
     fn justify(self, v: impl IntoProp<Align>) -> Self {
         self.__style(v, StyleProp::Justify)
     }
-    /// Background color.
-    fn background(self, v: impl IntoProp<Color>) -> Self {
+    /// Background color: a theme color (`ThemeColor::Surface`, a tint such
+    /// as `ThemeColor::Primary.with_alpha(0.1)`) or a fixed `Color`.
+    fn background(self, v: impl IntoProp<StyleColor>) -> Self {
         self.__style(v, StyleProp::Background)
     }
-    /// Text color.
-    fn color(self, v: impl IntoProp<Color>) -> Self {
+    /// Text color: a theme color (`ThemeColor::Muted`,
+    /// `ThemeColor::Primary`) or a fixed `Color`.
+    fn color(self, v: impl IntoProp<StyleColor>) -> Self {
         self.__style(v, StyleProp::Color)
     }
     /// Corner radius.
@@ -82,8 +86,9 @@ pub trait Styled: Sized {
     fn border_width(self, v: impl IntoProp<Length>) -> Self {
         self.__style(v, StyleProp::BorderWidth)
     }
-    /// Border color.
-    fn border_color(self, v: impl IntoProp<Color>) -> Self {
+    /// Border color: a theme color (`ThemeColor::Border`) or a fixed
+    /// `Color`.
+    fn border_color(self, v: impl IntoProp<StyleColor>) -> Self {
         self.__style(v, StyleProp::BorderColor)
     }
     /// Font size.

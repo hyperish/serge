@@ -64,7 +64,7 @@ serge/
   - 첫 사용처는 hyperish.co이고, 호스팅은 Cloudflare Pages입니다(확정, 2026-12-08). `_headers`·`_redirects`는 Cloudflare Pages가 읽는 형식입니다.
   - **지금 코드 (41dea66)**: 정적 export 어댑터는 없습니다. 프로덕션 빌드는 SSG 페이지를 `pages/<buildId>/<n>.html`로만 쓰고(`crates/serge-web-dev/src/production.rs:306`), URL과 파일의 대응은 `serge-bundle.json`에만 있으며(같은 파일 453, 481), `/`만 `index.html`로 복사합니다(같은 파일 471-480). 그래서 여러 페이지 사이트는 지금 `SergeHost` 없이 서빙할 수 없습니다. 보호된 라우트나 SSR 라우트를 SSG로 지정하면 빌드가 실패하는 검사는 있습니다(같은 파일 300-304).
 - **스타일 출력의 자리 (제안, 2026-12-08)**: 테마 변수 블록과 위젯 기본 CSS(kind 클래스)는 SSR과 DOM이 함께 읽는 한 곳에서 만들고, `serge-web-dev`가 빌드 때 해시된 `serge.css`로 써서 모든 페이지의 `<head>`에 링크합니다. `serge-web-dom`의 런타임 주입은 대비책으로만 남습니다. 위젯의 HTML 모양(태그·클래스·구조)도 `serge-web-dom`과 `serge-web-ssr`이 따로 쓰지 않고 `serge-core`의 표 하나(`Kind::shape()`)를 읽습니다. 토큰이 타깃별로 어떻게 나가는지는 `00-overview.md` §1에 있습니다.
-  - **지금 코드 (41dea66)**: 기본 CSS는 `serge-web-dom` 안의 상수이고 wasm이 마운트 때 주입합니다(`crates/serge-web-dom/src/lib.rs:42-66, 83-102, 203-204`).
+  - **지금 코드 (M2, 2026-12-14)**: 변수 블록·기본 CSS·kind 규칙은 `serge_core::css::stylesheet`(`crates/serge-core/src/css.rs`)가 앱 팔레트로 만듭니다. 프로덕션 빌드는 앱의 내보내기 실행 파일에 그 글을 받아(`SERGE_EXPORT_STYLE`, `03-adapters-and-pipeline.md` §3.3) 해시 에셋으로 쓰고 셸의 head에 링크하므로 모든 SSG 페이지와 CSR 셸이 같은 링크를 가집니다(`crates/serge-web-dev/src/production.rs`). `serge-web-dom`은 링크가 없을 때만 같은 글을 주입합니다.
   - **위젯 모양 (M2, 2026-12-14)**: `Kind::shape()`(`crates/serge-core/src/shape.rs`)가 태그·클래스·고정 속성(`type`, 슬라이더의 `step="any"`)·안쪽 요소(체크박스의 입력·라벨, 진행 막대의 채움)와, 글자·입력 상태·채움이 들어가는 자리를 한 표로 둡니다. SSR(`render_widget`)과 DOM(`create`, `parts`, 하이드레이션 때의 구조 확인)이 이 표를 읽고, 진행 막대 채움의 `style`(`progress_fill_style`)과 숫자 속성의 글자(`number_attribute`)도 같은 함수를 씁니다. SSR은 속성을 이름순(`BTreeMap`)이 아니라 DOM이 받는 순서(`class`, 고정 속성, `style`, 위젯 속성, `web::` 속성)로 씁니다.
 - **빌드 때만 쓰는 `serge-content` (제안, 2026-12-08)**: Markdown과 TOML front matter를 타입 있는 문서 모델(본문, 목차와 slug, 하이라이팅 토큰)로 바꿉니다.
   - 문서 모델 타입(본문·목차·하이라이팅 토큰)은 `serge-core`에 두어 모든 타깃에서 컴파일되고, `serge-content`는 그 모델을 만드는 컴파일러(`pulldown-cmark`·`syntect`·`imagesize`)만 담습니다.
@@ -138,6 +138,7 @@ Wry 0.58.0의 의존성 가운데 `MPL-2.0` 크레이트가 `Cargo.lock`에 있�
 레이아웃·텍스트·접근성은 위 확정 표의 `taffy`(`MIT`), `parley`(`Apache-2.0 OR MIT`), `accesskit`(`MIT OR Apache-2.0`)을 그대로 쓰고 새로 들이지 않습니다.
 
 쓰지 않기로 한 것:
+- `palette` (`0.7.7`, `MIT OR Apache-2.0`)의 `Wcag21RelativeContrast`: 앱 팔레트의 대비 검사(M2, 2026-12-14)에 쓸 수 있지만 색 공간 크레이트 전체를 들이게 됩니다. 그래서 WCAG 2.1의 상대 휘도와 대비비 정의(약 20줄)를 `serge-style`에 직접 씁니다(`contrast_ratio`). 2026-12-14에 로컬 레지스트리의 소스로 버전·라이선스·트레이트를 확인했습니다.
 - `comrak` (`BSD-2-Clause`, 확인 시 `1.3.0`): `MIT`를 고를 수 없어 포크할 수 없습니다. Markdown은 `pulldown-cmark`로 합니다.
 - `lightningcss` (`MPL-2.0`, 확인 시 `1.0.0-alpha.72`): 포크할 수 없고, serge가 CSS를 직접 만들므로 의존성으로도 쓰지 않습니다. `Cargo.lock`에 이미 있는 MPL-2.0 크레이트는 위 "선택형 네이티브 어댑터"에 기록했습니다. 웹뷰 어댑터 쪽(`cssparser`·`selectors` 등)은 지금 어느 빌드에도 컴파일되지 않고, `option-ext`는 데스크톱 시스템 어댑터의 빌드에 컴파일됩니다.
 - Zola: GitHub 기본 브랜치의 `LICENSE`가 `EUPL-1.2`입니다(2026-12-08 확인, 바뀐 버전은 확인하지 않음). 정적 사이트 생성기의 레퍼런스로만 보고 코드를 가져오지 않습니다.

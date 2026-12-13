@@ -48,6 +48,7 @@ fn main() {
             title: "Serge placement acceptance".into(),
             width: 224.,
             height: 182.,
+            ..Default::default()
         },
         hyve::Scope::root(),
         || ui! {Text{"Placement"}},

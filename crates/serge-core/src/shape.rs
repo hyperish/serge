@@ -150,6 +150,14 @@ impl Kind {
     }
 }
 
+/// The comments both web renderers put around a reactive region (`if`, a
+/// component call): `<!--region-->` … `<!--/region-->`.
+pub const REGION_MARKER: &str = "region";
+/// Around a keyed list (`for`).
+pub const LIST_MARKER: &str = "for";
+/// Around each item of a keyed list.
+pub const ITEM_MARKER: &str = "item";
+
 /// The `style` of a progress bar's fill at `value` (0.0–1.0, clamped).
 pub fn progress_fill_style(value: f32) -> String {
     format!("width: {}%", value.clamp(0.0, 1.0) * 100.0)
@@ -178,6 +186,37 @@ pub fn number_attribute(attr: crate::Attr, v: f32) -> String {
     } else {
         format!("{v}")
     }
+}
+
+/// Whether attribute `i` of a widget is in its place's template: a source
+/// literal that is not overridden later and lives in HTML (cloned with the
+/// node), not in a live property (an input's text, a checkbox's state, a
+/// slider's value).
+///
+/// Both web renderers apply a widget's attributes in one order, the
+/// template's first (its style when every style property is a source
+/// literal, these attributes, then [`web_in_template`] ones), then the rest
+/// in declaration order, so server and browser HTML have the same bytes.
+pub fn in_template(
+    kind: Kind,
+    attrs: &[(crate::Attr, crate::Prop<crate::AttrValue>)],
+    i: usize,
+) -> bool {
+    use crate::Attr;
+    let (a, p) = &attrs[i];
+    let html = match a {
+        Attr::InputText | Attr::Checked => false,
+        Attr::Value => kind.shape().fill != Part::None,
+        _ => true,
+    };
+    html && p.is_const() && !attrs[i + 1..].iter().any(|(b, _)| b == a)
+}
+
+/// Whether `web::` attribute `i` is in its place's template (see
+/// [`in_template`]).
+pub fn web_in_template(web: &[(&'static str, crate::Prop<String>)], i: usize) -> bool {
+    let (n, p) = &web[i];
+    p.is_const() && !web[i + 1..].iter().any(|(m, _)| m == n)
 }
 
 #[cfg(test)]

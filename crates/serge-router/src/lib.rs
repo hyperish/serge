@@ -22,6 +22,7 @@ use hyve::api::Transport;
 use hyve::state::{Owner, Signal, signal};
 use hyve::{HyveResult, Scope};
 use serge_core::builder::region;
+use serge_core::style::Palette;
 use serge_core::{Element, RouteComponent, RouteParams};
 
 /// Whether the user is signed in, as the UI knows it. Provide it at the app
@@ -158,6 +159,7 @@ pub struct SergeApp {
     layout: Option<Layout>,
     start: String,
     title: String,
+    palette: Palette,
 }
 
 type Layout = Rc<dyn Fn(Element) -> Element>;
@@ -187,6 +189,7 @@ impl SergeApp {
             layout: None,
             start: "/".into(),
             title: "serge".into(),
+            palette: Palette::DEFAULT,
         }
     }
 
@@ -234,6 +237,17 @@ impl SergeApp {
     /// The window or page title.
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
+        self
+    }
+
+    /// The app's colors for the light and the dark theme (default
+    /// [`Palette::DEFAULT`]): its brand over the built-in roles. Every
+    /// target uses them: the web's `serge.css`, native windows and
+    /// headless tests. A production build refuses a palette whose text and
+    /// background pairs miss the WCAG AA contrast
+    /// ([`Palette::contrast_issues`]).
+    pub fn palette(mut self, palette: Palette) -> Self {
+        self.palette = palette;
         self
     }
 
@@ -315,6 +329,7 @@ impl SergeApp {
         Ok(Assembled {
             scope: self.scope,
             title: self.title,
+            palette: self.palette,
             layout: self.layout,
             router,
         })
@@ -592,6 +607,8 @@ pub struct Assembled {
     pub scope: Scope,
     /// The window or page title.
     pub title: String,
+    /// The light and dark theme colors.
+    pub palette: Palette,
     layout: Option<Layout>,
     router: Rc<Router>,
 }
