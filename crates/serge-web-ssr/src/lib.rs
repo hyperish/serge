@@ -1,4 +1,5 @@
 //! Native rendering and interchange contracts shared by the Serge builder and HTTP hosts.
+pub mod export;
 mod manifest;
 mod render;
 

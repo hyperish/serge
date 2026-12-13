@@ -14,7 +14,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 hyve.workspace = true
-serge.workspace = true
+# A web-only app: without serge's `native` feature its library builds for
+# the host (to export its pages) without the window and GPU stacks. Not
+# `workspace = true`, which would keep the default features.
+serge = { path = "../../crates/serge", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
