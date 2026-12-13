@@ -75,14 +75,65 @@ impl RequireAuth {
 
 type Provider = Rc<dyn Fn(&Scope)>;
 type Render = Rc<dyn Fn() -> HyveResult<Element>>;
+type Listing = Rc<dyn Fn() -> Vec<String>>;
+
+/// How a route's pages reach the browser (`docs/03-adapters-and-pipeline.md`
+/// §3.2, 전달 방식).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Delivery {
+    /// HTML rendered at build time, with no module script: the page loads no
+    /// wasm, and the route is not in the wasm build
+    /// ([`UiFeature::static_route`]). Links to it load a new document.
+    Static,
+    /// HTML rendered at build time that the wasm build then hydrates
+    /// ([`UiFeature::hydrate_route`]).
+    Hydrate,
+    /// The app shell, drawn by the client only ([`UiFeature::route`], the
+    /// default).
+    Csr,
+}
+
+impl Delivery {
+    /// `static`, `hydrate` or `csr`, as the specs and export v2 write it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Delivery::Static => "static",
+            Delivery::Hydrate => "hydrate",
+            Delivery::Csr => "csr",
+        }
+    }
+
+    /// The delivery [`as_str`](Self::as_str) names.
+    pub fn parse(name: &str) -> Option<Delivery> {
+        match name {
+            "static" => Some(Delivery::Static),
+            "hydrate" => Some(Delivery::Hydrate),
+            "csr" => Some(Delivery::Csr),
+            _ => None,
+        }
+    }
+}
+
+struct RouteDecl {
+    path: String,
+    render: Render,
+    delivery: Delivery,
+    listing: Option<Listing>,
+}
 
 /// A UI feature: values it provides, guards, routes and sub-features.
 #[derive(Default)]
 pub struct UiFeature {
     provides: Vec<Provider>,
     guards: Vec<Guard>,
-    routes: Vec<(String, Render)>,
+    routes: Vec<RouteDecl>,
     features: Vec<UiFeature>,
+    /// The last route was a `static` one this (wasm) build leaves out, so a
+    /// `.paths(..)` after it is dropped with it.
+    last_left_out: bool,
+    /// How many `static` routes this (wasm) build left out.
+    left_out: usize,
+    problems: Vec<String>,
 }
 
 impl fmt::Debug for UiFeature {
@@ -91,7 +142,7 @@ impl fmt::Debug for UiFeature {
             .field("guards", &self.guards)
             .field(
                 "routes",
-                &self.routes.iter().map(|r| &r.0).collect::<Vec<_>>(),
+                &self.routes.iter().map(|r| &r.path).collect::<Vec<_>>(),
             )
             .field("features", &self.features)
             .finish_non_exhaustive()
@@ -119,11 +170,77 @@ impl UiFeature {
         self
     }
 
-    /// Mounts `component` at `path` (`/projects/{id}`).
-    pub fn route<M>(mut self, path: &str, component: impl RouteComponent<M>) -> Self {
+    /// Mounts `component` at `path` (`/projects/{id}`), drawn by the
+    /// client from the app shell ([`Delivery::Csr`]).
+    pub fn route<M>(self, path: &str, component: impl RouteComponent<M>) -> Self {
+        self.add(path, component, Delivery::Csr)
+    }
+
+    /// Mounts `component` at `path` as HTML rendered at build time that the
+    /// wasm build hydrates ([`Delivery::Hydrate`]). A path with parameters
+    /// needs its paths listed ([`paths`](Self::paths) or Cargo `ssg`).
+    pub fn hydrate_route<M>(self, path: &str, component: impl RouteComponent<M>) -> Self {
+        self.add(path, component, Delivery::Hydrate)
+    }
+
+    /// Mounts `component` at `path` as HTML rendered at build time with no
+    /// wasm ([`Delivery::Static`]). The wasm build leaves the route out, so
+    /// neither `component` nor what only it uses is linked into it, and
+    /// adding pages does not grow the wasm. A path with parameters needs its
+    /// paths listed ([`paths`](Self::paths) or Cargo `ssg`).
+    pub fn static_route<M>(mut self, path: &str, component: impl RouteComponent<M>) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (path, component);
+            self.last_left_out = true;
+            self.left_out += 1;
+            self
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.last_left_out = false;
+            self.add(path, component, Delivery::Static)
+        }
+    }
+
+    /// The concrete paths of the route just added, for a pattern with
+    /// parameters (`.static_route("/docs/{page}", Doc).paths(|| ["/docs/install"])`):
+    /// the build renders each of them, and other paths of the pattern are
+    /// not found. Runs at build time only; the wasm build drops it (the
+    /// builder writes the paths of a `hydrate` route into its pages).
+    pub fn paths<F, I, P>(mut self, list: F) -> Self
+    where
+        F: Fn() -> I + 'static,
+        I: IntoIterator<Item = P>,
+        P: Into<String>,
+    {
+        if self.routes.is_empty() && !self.last_left_out {
+            self.problems
+                .push("`.paths(..)` needs a route before it".into());
+            return self;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = list;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.last_left_out
+            && let Some(route) = self.routes.last_mut()
+        {
+            route.listing = Some(Rc::new(move || {
+                list().into_iter().map(Into::into).collect()
+            }));
+        }
+        self
+    }
+
+    fn add<M>(mut self, path: &str, component: impl RouteComponent<M>, delivery: Delivery) -> Self {
         let c = Rc::new(component);
-        self.routes
-            .push((path.to_owned(), Rc::new(move || c.render())));
+        self.last_left_out = false;
+        self.routes.push(RouteDecl {
+            path: path.to_owned(),
+            render: Rc::new(move || c.render()),
+            delivery,
+            listing: None,
+        });
         self
     }
 
@@ -156,6 +273,7 @@ pub struct SergeApp {
     features: Vec<UiFeature>,
     root: Option<Render>,
     not_found: Option<Render>,
+    not_found_delivery: Option<Delivery>,
     layout: Option<Layout>,
     start: String,
     title: String,
@@ -186,6 +304,7 @@ impl SergeApp {
             features: Vec::new(),
             root: None,
             not_found: None,
+            not_found_delivery: None,
             layout: None,
             start: "/".into(),
             title: "serge".into(),
@@ -232,9 +351,38 @@ impl SergeApp {
     /// for such an address, and server rendering and export render it with
     /// status 404 (a static export's `404.html`). Without one, serge's own
     /// "Page not found" screen stands in.
-    pub fn not_found<M>(mut self, component: impl RouteComponent<M>) -> Self {
+    pub fn not_found<M>(self, component: impl RouteComponent<M>) -> Self {
+        self.set_not_found(component, Delivery::Csr)
+    }
+
+    /// Like [`not_found`](Self::not_found), delivered as HTML the wasm
+    /// build hydrates ([`Delivery::Hydrate`]).
+    pub fn hydrate_not_found<M>(self, component: impl RouteComponent<M>) -> Self {
+        self.set_not_found(component, Delivery::Hydrate)
+    }
+
+    /// Like [`not_found`](Self::not_found), delivered as HTML with no wasm
+    /// ([`Delivery::Static`]): the wasm build leaves it out, so the client
+    /// loads such an address from the server and gets its 404 page.
+    pub fn static_not_found<M>(mut self, component: impl RouteComponent<M>) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = component;
+            self.not_found = None;
+            self.not_found_delivery = Some(Delivery::Static);
+            self
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.not_found = None;
+            self.set_not_found(component, Delivery::Static)
+        }
+    }
+
+    fn set_not_found<M>(mut self, component: impl RouteComponent<M>, delivery: Delivery) -> Self {
         let c = Rc::new(component);
         self.not_found = Some(Rc::new(move || c.render()));
+        self.not_found_delivery = Some(delivery);
         self
     }
 
@@ -265,6 +413,7 @@ impl SergeApp {
             guards: &[Guard],
             flat: &mut Vec<FlatRoute>,
             problems: &mut Vec<String>,
+            left_out: &mut usize,
         ) {
             let rt = Rc::new(FeatureRt {
                 parent: Some(parent.clone()),
@@ -273,7 +422,10 @@ impl SergeApp {
             });
             let mut g = guards.to_vec();
             g.extend(f.guards);
-            for (path, render) in f.routes {
+            problems.extend(f.problems);
+            *left_out += f.left_out;
+            for route in f.routes {
+                let path = route.path;
                 match Pattern::parse(&path) {
                     Ok(pattern) => {
                         if flat
@@ -282,22 +434,38 @@ impl SergeApp {
                         {
                             problems.push(format!("the route `{path}` is defined twice"));
                         }
+                        if route.listing.is_some() && route.delivery == Delivery::Csr {
+                            problems.push(format!(
+                                "`{path}` lists its paths but is drawn by the client; declare it with `.static_route(..)` or `.hydrate_route(..)`"
+                            ));
+                        }
                         flat.push(FlatRoute {
                             pattern,
-                            render,
+                            render: route.render,
                             feature: rt.clone(),
                             guards: g.clone(),
+                            delivery: route.delivery,
+                            listing: route.listing,
+                            listed: RefCell::new(None),
                         });
                     }
                     Err(e) => problems.push(e),
                 }
             }
             for sub in f.features {
-                walk(sub, &rt, &g, flat, problems);
+                walk(sub, &rt, &g, flat, problems, left_out);
             }
         }
+        let mut left_out = 0;
         for f in self.features {
-            walk(f, &root_feature, &[], &mut flat, &mut problems);
+            walk(
+                f,
+                &root_feature,
+                &[],
+                &mut flat,
+                &mut problems,
+                &mut left_out,
+            );
         }
         let needs_auth = flat.iter().any(|r| {
             r.guards
@@ -309,7 +477,7 @@ impl SergeApp {
                 "`RequireAuth` is used but no `AuthState` is provided; add `.provide(AuthState::new(false))` to the app".into(),
             );
         }
-        if flat.is_empty() && self.root.is_none() {
+        if flat.is_empty() && self.root.is_none() && left_out == 0 {
             problems.push("the app has no routes and no `.root(..)` screen".into());
         }
         if !problems.is_empty() {
@@ -322,6 +490,8 @@ impl SergeApp {
             routes: flat,
             root: self.root,
             not_found: self.not_found,
+            not_found_delivery: self.not_found_delivery,
+            forced_not_found: std::cell::Cell::new(false),
             app_scope: self.scope.clone(),
             owner: RefCell::new(None),
             history: RefCell::new(None),
@@ -371,6 +541,31 @@ struct FlatRoute {
     render: Render,
     feature: Rc<FeatureRt>,
     guards: Vec<Guard>,
+    delivery: Delivery,
+    listing: Option<Listing>,
+    /// On the client, the listed paths of a `hydrate` pattern with
+    /// parameters, as the builder wrote them into the page; only they
+    /// match.
+    listed: RefCell<Option<std::collections::HashSet<String>>>,
+}
+
+impl FlatRoute {
+    fn matches(&self, path: &str) -> Option<Vec<(String, String)>> {
+        let params = self.pattern.matches(path)?;
+        if let Some(listed) = &*self.listed.borrow()
+            && !listed.contains(normal_path(path))
+        {
+            return None;
+        }
+        Some(params)
+    }
+}
+
+/// `path` without a trailing slash (`/` stays): how listed paths are
+/// compared.
+fn normal_path(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() { "/" } else { trimmed }
 }
 
 #[derive(Debug)]
@@ -530,6 +725,9 @@ pub struct Router {
     routes: Vec<FlatRoute>,
     root: Option<Render>,
     not_found: Option<Render>,
+    not_found_delivery: Option<Delivery>,
+    /// Export renders the not-found screen whatever the address.
+    forced_not_found: std::cell::Cell<bool>,
     app_scope: Scope,
     owner: RefCell<Option<Owner>>,
     history: RefCell<Option<Rc<dyn History>>>,
@@ -587,7 +785,7 @@ impl Router {
         if let Some(found) = self
             .routes
             .iter()
-            .find_map(|r| r.pattern.matches(path).map(|p| (r, p)))
+            .find_map(|r| r.matches(path).map(|p| (r, p)))
         {
             return Resolved::Route(found.0, found.1);
         }
@@ -621,34 +819,38 @@ impl Router {
     fn screen(self: &Rc<Self>, address: &str) -> Element {
         let (path, query) = address.split_once('?').unwrap_or((address, ""));
         let owner = (*self.owner.borrow()).expect("mounted");
-        let (render, scope, params): (Render, Scope, Vec<(String, String)>) =
-            match self.resolve(path) {
-                Resolved::Route(r, params) => {
-                    for g in &r.guards {
-                        match g {
-                            Guard::RequireAuth { redirect } => {
-                                let signed_in = self
-                                    .app_scope
-                                    .get::<AuthState>()
-                                    .is_some_and(|a| a.is_signed_in());
-                                if !signed_in && path != redirect {
-                                    let me = self.clone();
-                                    let to = redirect.clone();
-                                    // Redirect after this evaluation finishes.
-                                    serge_core::spawn(async move { me.replace(&to) });
-                                    return Element::empty();
-                                }
+        let resolved = if self.forced_not_found.get() {
+            Resolved::NotFound
+        } else {
+            self.resolve(path)
+        };
+        let (render, scope, params): (Render, Scope, Vec<(String, String)>) = match resolved {
+            Resolved::Route(r, params) => {
+                for g in &r.guards {
+                    match g {
+                        Guard::RequireAuth { redirect } => {
+                            let signed_in = self
+                                .app_scope
+                                .get::<AuthState>()
+                                .is_some_and(|a| a.is_signed_in());
+                            if !signed_in && path != redirect {
+                                let me = self.clone();
+                                let to = redirect.clone();
+                                // Redirect after this evaluation finishes.
+                                serge_core::spawn(async move { me.replace(&to) });
+                                return Element::empty();
                             }
                         }
                     }
-                    (r.render.clone(), r.feature.scope(owner), params)
                 }
-                Resolved::Root(root) => (root.clone(), self.app_scope.clone(), Vec::new()),
-                Resolved::NotFound => match &self.not_found {
-                    Some(screen) => (screen.clone(), self.app_scope.clone(), Vec::new()),
-                    None => return message(NOT_FOUND.into()),
-                },
-            };
+                (r.render.clone(), r.feature.scope(owner), params)
+            }
+            Resolved::Root(root) => (root.clone(), self.app_scope.clone(), Vec::new()),
+            Resolved::NotFound => match &self.not_found {
+                Some(screen) => (screen.clone(), self.app_scope.clone(), Vec::new()),
+                None => return message(NOT_FOUND.into()),
+            },
+        };
         let screen_scope = scope.child();
         screen_scope.provide(RouteParams {
             path: params,
@@ -667,6 +869,19 @@ impl Router {
 /// What serge draws for an address no route matches when the app has no
 /// `.not_found(..)` screen.
 pub const NOT_FOUND: &str = "Page not found";
+
+/// A route as export v2 reads it ([`Assembled::route_info`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteInfo {
+    /// The pattern (`/docs/{page}`).
+    pub pattern: String,
+    /// Whether a guard covers it.
+    pub guarded: bool,
+    /// How its pages are delivered.
+    pub delivery: Delivery,
+    /// The concrete paths the app lists for it, if it lists any.
+    pub paths: Option<Vec<String>>,
+}
 
 enum Resolved<'a> {
     Route(&'a FlatRoute, Vec<(String, String)>),
@@ -712,9 +927,77 @@ impl Assembled {
     }
 
     /// Whether the app declares its own not-found screen
-    /// ([`SergeApp::not_found`]).
+    /// ([`SergeApp::not_found`] and the like).
     pub fn has_not_found(&self) -> bool {
-        self.router.not_found.is_some()
+        self.router.not_found_delivery.is_some()
+    }
+
+    /// How the app's not-found screen is delivered, if it declares one.
+    pub fn not_found_delivery(&self) -> Option<Delivery> {
+        self.router.not_found_delivery
+    }
+
+    /// The routes as export v2 needs them (`docs/03-adapters-and-pipeline.md`
+    /// §3.3): pattern, guard, delivery and the paths the app lists (its
+    /// `.paths(..)` run here). The root screen of an app stands for `/`
+    /// when no route is `/`.
+    pub fn route_info(&self) -> Vec<RouteInfo> {
+        let mut out: Vec<RouteInfo> = self
+            .router
+            .routes
+            .iter()
+            .map(|r| RouteInfo {
+                pattern: r.pattern.source.clone(),
+                guarded: !r.guards.is_empty(),
+                delivery: r.delivery,
+                paths: r.listing.as_ref().map(|l| l()),
+            })
+            .collect();
+        if self.has_root() && !out.iter().any(|r| r.pattern == "/") {
+            out.push(RouteInfo {
+                pattern: "/".into(),
+                guarded: false,
+                delivery: Delivery::Csr,
+                paths: None,
+            });
+        }
+        out
+    }
+
+    /// On the client: only `paths` match the route `pattern` (one with
+    /// parameters, hydrated), as the build listed them
+    /// (`docs/03-adapters-and-pipeline.md` §3.2). Other paths of the pattern
+    /// are not found, and links to them load from the server. A route
+    /// declared `csr` counts too: Cargo `ssg` paths make it hydrated.
+    pub fn set_listed_paths(&self, pattern: &str, paths: impl IntoIterator<Item = String>) {
+        if let Some(r) = self
+            .router
+            .routes
+            .iter()
+            .find(|r| r.pattern.source == pattern && r.delivery != Delivery::Static)
+        {
+            *r.listed.borrow_mut() = Some(
+                paths
+                    .into_iter()
+                    .map(|p| normal_path(&p).to_owned())
+                    .collect(),
+            );
+        }
+    }
+
+    /// Uses `history` from now on (like [`with_history`](Self::with_history),
+    /// for an app already in hand: export renders each path with its own).
+    pub fn set_history(&self, history: Rc<dyn History>) {
+        *self.router.history.borrow_mut() = Some(history);
+    }
+
+    /// The app's element showing its not-found screen whatever the address
+    /// (export renders `404.html` with it). The router keeps drawing
+    /// not-found until the next [`element`](Self::element).
+    pub fn not_found_element(&self) -> Element {
+        let e = self.element();
+        self.router.forced_not_found.set(true);
+        e
     }
 
     /// The router.
@@ -733,6 +1016,7 @@ impl Assembled {
     /// (the target's mount does); it installs the navigation hook.
     pub fn element(&self) -> Element {
         let r = self.router.clone();
+        r.forced_not_found.set(false);
         *r.owner.borrow_mut() = Some(Owner::current());
         let existing = r.history.borrow().clone();
         let start = match existing {
@@ -810,5 +1094,93 @@ mod tests {
         assert!(Pattern::parse("projects").is_err());
         assert!(Pattern::parse("/p/{a b}").is_err());
         assert!(Pattern::parse("/p/x{id}").is_err());
+    }
+
+    fn page() -> Element {
+        Element::empty()
+    }
+
+    fn info(app: &Assembled) -> Vec<(String, Delivery, Option<Vec<String>>)> {
+        app.route_info()
+            .into_iter()
+            .map(|r| (r.pattern, r.delivery, r.paths))
+            .collect()
+    }
+
+    #[test]
+    fn routes_carry_their_delivery_and_listing() {
+        let app = SergeApp::new()
+            .feature(
+                feature()
+                    .static_route("/", page)
+                    .static_route("/docs/{page}", page)
+                    .paths(|| ["/docs/a", "/docs/b"])
+                    .hydrate_route("/search", page)
+                    .route("/live/{id}", page),
+            )
+            .static_not_found(page)
+            .assemble()
+            .unwrap();
+        let listed = Some(vec!["/docs/a".to_owned(), "/docs/b".to_owned()]);
+        assert_eq!(
+            info(&app),
+            [
+                ("/".to_owned(), Delivery::Static, None),
+                ("/docs/{page}".to_owned(), Delivery::Static, listed),
+                ("/search".to_owned(), Delivery::Hydrate, None),
+                ("/live/{id}".to_owned(), Delivery::Csr, None),
+            ]
+        );
+        assert_eq!(app.not_found_delivery(), Some(Delivery::Static));
+        // A root screen stands for `/` when no route is `/`.
+        let rooted = SergeApp::new().root(page).assemble().unwrap();
+        assert_eq!(info(&rooted), [("/".to_owned(), Delivery::Csr, None)]);
+    }
+
+    #[test]
+    fn a_listing_needs_a_prerendered_route_before_it() {
+        let alone = SergeApp::new()
+            .feature(feature().paths(|| ["/a"]).route("/a", page))
+            .assemble()
+            .unwrap_err();
+        assert!(
+            alone
+                .0
+                .iter()
+                .any(|p| p.contains("needs a route before it")),
+            "{alone}"
+        );
+        let csr = SergeApp::new()
+            .feature(feature().route("/p/{id}", page).paths(|| ["/p/1"]))
+            .assemble()
+            .unwrap_err();
+        assert!(csr.0.iter().any(|p| p.contains("/p/{id}")), "{csr}");
+    }
+
+    #[test]
+    fn listed_paths_are_the_only_ones_a_hydrated_pattern_draws() {
+        let app = SergeApp::new()
+            .feature(
+                feature()
+                    .hydrate_route("/h/{id}", page)
+                    // A csr route Cargo `ssg` made hydrated.
+                    .route("/c/{id}", page)
+                    .static_route("/s/{id}", page)
+                    .paths(|| ["/s/1"]),
+            )
+            .assemble()
+            .unwrap();
+        let router = app.router();
+        assert!(
+            router.draws("/h/2") && router.draws("/c/2"),
+            "every path before the build's list"
+        );
+        app.set_listed_paths("/h/{id}", ["/h/1".to_owned()]);
+        app.set_listed_paths("/c/{id}", ["/c/1".to_owned()]);
+        app.set_listed_paths("/s/{id}", ["/s/9".to_owned()]);
+        assert!(router.draws("/h/1") && router.draws("/h/1/") && router.draws("/c/1"));
+        assert!(!router.draws("/h/2") && !router.draws("/c/2"));
+        // Not a client route: the list does not apply to a static one.
+        assert!(router.draws("/s/2"));
     }
 }

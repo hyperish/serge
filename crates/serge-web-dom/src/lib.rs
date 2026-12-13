@@ -252,6 +252,7 @@ pub fn run(app: serge_router::Assembled) {
     }));
     let doc = document();
     doc.set_title(&app.title);
+    apply_listed_paths(&doc, &app);
     let history = Rc::new(BrowserHistory);
     let app = app.with_history(history);
     let router = app.router();
@@ -266,6 +267,37 @@ pub fn run(app: serge_router::Assembled) {
     let root = page_root();
     let mounted = mount(&root, scope, move || app.element());
     std::mem::forget(mounted);
+}
+
+/// The listed paths of parameterised `hydrate` routes, from the data block
+/// the builder writes into the page (`docs/03-adapters-and-pipeline.md`
+/// §3.2): only they match those routes here. Without the block (the dev
+/// server), every path of the pattern matches. [`run`] calls it; public for
+/// the browser tests.
+#[doc(hidden)]
+pub fn apply_listed_paths(doc: &web_sys::Document, app: &serge_router::Assembled) {
+    let Some(text) = doc
+        .get_element_by_id("serge-listed")
+        .filter(|e| e.get_attribute("type").as_deref() == Some("application/json"))
+        .and_then(|e| e.text_content())
+    else {
+        return;
+    };
+    let Ok(listed) = js_sys::JSON::parse(&text) else {
+        return;
+    };
+    let entries = js_sys::Object::entries(listed.unchecked_ref());
+    for entry in entries.iter() {
+        let entry: js_sys::Array = entry.unchecked_into();
+        let (Some(pattern), paths) = (entry.get(0).as_string(), entry.get(1)) else {
+            continue;
+        };
+        if !js_sys::Array::is_array(&paths) {
+            continue;
+        }
+        let paths: js_sys::Array = paths.unchecked_into();
+        app.set_listed_paths(&pattern, paths.iter().filter_map(|p| p.as_string()));
+    }
 }
 
 /// The browser's history (`pushState`, `popstate`).
