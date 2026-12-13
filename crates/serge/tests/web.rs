@@ -93,6 +93,39 @@ fn the_counter_counts_in_the_dom() {
 #[path = "support/parity.rs"]
 mod parity;
 
+#[path = "support/layout.rs"]
+mod layout;
+
+/// The browser lays out wrapping, absolute and clipping views where taffy
+/// does on native targets (`tests/cpu.rs`), and 375px does not scroll
+/// sideways.
+#[wasm_bindgen_test]
+fn wrapped_and_positioned_views_get_the_native_boxes() {
+    let c = container();
+    let el: &HtmlElement = c.unchecked_ref();
+    el.style()
+        .set_property("width", &format!("{}px", layout::WIDTH))
+        .unwrap();
+    let m = mount(&c, Scope::root(), || ui! { layout::Wrapped {} });
+    let origin = c.get_bounding_client_rect();
+    let views = c.query_selector_all(".serge-view").unwrap();
+    let boxes: Vec<Rect> = (0..views.length())
+        .map(|i| {
+            let view: DomElement = views.item(i).unwrap().unchecked_into();
+            let r = view.get_bounding_client_rect();
+            Rect::new(
+                (r.x() - origin.x()) as f32,
+                (r.y() - origin.y()) as f32,
+                r.width() as f32,
+                r.height() as f32,
+            )
+        })
+        .collect();
+    assert_eq!(boxes, layout::BOXES);
+    assert!(c.scroll_width() <= c.client_width(), "{}", c.scroll_width());
+    m.unmount();
+}
+
 /// What server rendering writes for `parity::Parity` (`tests/ssr.rs`).
 const PARITY: &str = include_str!("fixtures/parity.html");
 

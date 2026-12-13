@@ -57,7 +57,6 @@ const INTERACTION: &str = r#".serge-text, .serge-button, .serge-link, .serge-che
 .serge-link { cursor: pointer; text-decoration: none; }
 .serge-link:hover { text-decoration: underline; }
 .serge-progress > div { height: 100%; border-radius: inherit; background: var(--serge-primary); }
-.serge-canvas { position: relative; }
 .serge-canvas > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 "#;
 

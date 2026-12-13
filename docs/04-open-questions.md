@@ -57,6 +57,13 @@
     - **SSR과 CSR의 같은 바이트**는 속성 순서(템플릿에 드는 것 먼저)와 반응 영역의 주석 표시까지 맞춘 것입니다. 서버만 쓰는 `data-serge-node`는 하이드레이션이 지우는 표시라 비교에서 뺍니다.
     - 웹의 위젯 기본 규칙은 `min-width: 0`입니다. 가로 배치 안의 긴 글이 부모를 넘지 않고 줄바꿈하게 해 375px에서 가로 스크롤을 막습니다. 네이티브 레이아웃은 taffy의 자동 최소 크기를 그대로 씁니다.
     - kind 기본값의 길이는 `rem`입니다(`Kind::base_props`, 크기 단계는 `serge::scale`). 웹에서는 독자의 글자 크기를 따르고, 네이티브의 1rem은 16 논리 픽셀이라 픽셀이 바뀌지 않습니다.
+    - **레이아웃 IR 보강**: `wrap`, `basis`, `min_height`·`max_height`, `overflow`(`overflow_x`·`overflow_y`, 값은 `Visible`·`Hidden`·`Scroll`), `position`(`Relative`·`Absolute`·`Sticky`)과 inset(`inset`, `top`·`right`·`bottom`·`left`)을 더했습니다.
+      - 모든 위젯의 기본값은 `Position::Relative`입니다(React Native의 Yoga와 같음). 그래서 `Absolute` 자식은 두 타깃 모두 부모의 padding 상자를 기준으로 놓입니다. 웹은 이것을 모든 위젯 클래스의 기본 규칙에 씁니다.
+      - 네이티브 레이아웃은 taffy의 out-of-flow 상자를 그 부모가 배치하도록 compact 드라이버에 hoisting 목록을 두었습니다(upstream `TaffyView`와 같은 방식).
+      - `overflow`가 `Visible`이 아닌 상자는 네이티브에서도 자식의 그리기와 hit-test를 padding 상자로 자릅니다. 웹처럼 한 축만 정해도 두 축을 자릅니다.
+      - 네이티브에는 아직 상자 안 스크롤이 없습니다. 그래서 `Scroll`은 자르기만 하고, `Sticky`는 흐름 안에서 오프셋 없이 놓입니다.
+      - 반응형은 내재적 레이아웃(줄바꿈, `basis`, 최소·최대, 퍼센트)으로만 만듭니다. 미디어 쿼리는 IR에 두지 않습니다. grid는 `Prose`의 표와 함께 미룹니다(아래 "`Prose`").
+      - 같은 배치를 브라우저와 taffy가 375px에서 같은 상자로 내는지 검사합니다(`crates/serge/tests/support/layout.rs`).
   - **구현 상태**: M2에서 구현했습니다(2026-12-14, 공개 전). 색 프로퍼티의 값 타입이 바뀌는 깨지는 변경이고, 릴리스 버전은 #6에서 정합니다. 여러 마디 경로는 템플릿에 굽고, 제네릭 인자의 `T::X`는 웹 타깃이 복제본마다 구운 값과 비교해 다른 것만 적용합니다([여러 마디 경로](01-dx-and-dsl.md)). [테마 색](01-dx-and-dsl.md) · [프로퍼티 값](01-dx-and-dsl.md) · [스타일 모델과 골격](03-adapters-and-pipeline.md#style-model)
 - **접근성 이름과 역할을 모든 타깃에** (제안, 2026-12-08)
   - **결정**: 모든 위젯이 공통 프로퍼티 `label`과 `role`을 받고, 모든 타깃이 이를 씁니다. 랜드마크 역할(`Role::Main`, `Role::Navigation` 등)도 여기에 들어갑니다.

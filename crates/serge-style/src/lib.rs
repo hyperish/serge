@@ -4,6 +4,9 @@
 //! the properties a widget sets as CSS ([`props_css`]), the same in every
 //! theme; native targets resolve a [`Style`] for the layout solver and the
 //! scene collector, so the web bundle never contains a layout solver.
+//! Layout is flexbox with wrapping, overflow and positioning; responsive
+//! pages come from intrinsic sizing (wrap, basis, min/max, percent), not
+//! media queries.
 
 use std::fmt;
 
@@ -185,6 +188,59 @@ impl Align {
             Align::End => "flex-end",
             Align::SpaceBetween if main => "space-between",
             Align::SpaceBetween => "stretch",
+        }
+    }
+}
+
+/// What a box does with content larger than itself. On the web a box that
+/// is not `Visible` in one axis clips in both (CSS turns the other axis's
+/// `visible` into `auto`); native targets clip the same way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Overflow {
+    /// Content may draw outside the box.
+    #[default]
+    Visible,
+    /// Content outside the box's padding box is clipped.
+    Hidden,
+    /// Clipped, and scrollable when larger than the box (CSS `auto`: scroll
+    /// bars only when needed). Native targets clip; scrolling inside a box
+    /// comes with native scroll containers.
+    Scroll,
+}
+
+impl Overflow {
+    pub(crate) fn css(self) -> &'static str {
+        match self {
+            Overflow::Visible => "visible",
+            Overflow::Hidden => "hidden",
+            Overflow::Scroll => "auto",
+        }
+    }
+}
+
+/// Where a box goes. Every serge widget is positioned, so an `Absolute`
+/// child is placed against its parent on every target.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Position {
+    /// In its parent's flow; the insets (`top`, `left`, ..) move it without
+    /// moving its siblings.
+    #[default]
+    Relative,
+    /// Out of the flow: placed by its insets inside its parent's padding
+    /// box, over its siblings.
+    Absolute,
+    /// In the flow; on the web it sticks at its insets while its scroll
+    /// container scrolls past it. Native targets, which have no scroll
+    /// containers yet, lay it out in the flow without an offset.
+    Sticky,
+}
+
+impl Position {
+    pub(crate) fn css(self) -> &'static str {
+        match self {
+            Position::Relative => "relative",
+            Position::Absolute => "absolute",
+            Position::Sticky => "sticky",
         }
     }
 }

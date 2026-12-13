@@ -213,3 +213,73 @@ fn a_theme_switch_repaints_without_rebuilding() {
     );
     assert_eq!(rgb(&dark, 358.0, 238.0, 1.0), c(Theme::DARK.background));
 }
+
+const RED: [u8; 3] = [208, 32, 32];
+
+#[component]
+pub fn Clipped() -> Element {
+    ui! {
+        View { padding: 20px,
+            View { width: 100px, height: 60px, overflow: Overflow::Hidden,
+                Button { position: Position::Absolute, top: 40px, left: 50px,
+                    width: 120px, height: 80px, background: Color::hex(0xd02020), text: "Go" }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn Overflowing() -> Element {
+    ui! {
+        View { padding: 20px,
+            View { width: 100px, height: 60px,
+                Button { position: Position::Absolute, top: 40px, left: 50px,
+                    width: 120px, height: 80px, background: Color::hex(0xd02020), text: "Go" }
+            }
+        }
+    }
+}
+
+#[test]
+fn overflow_clips_drawing_and_hits_of_an_absolute_child() {
+    // The button sits at its insets inside the 100 × 60 box at (20, 20):
+    // (70, 60)–(190, 140) in the window.
+    for clipped in [true, false] {
+        let h = if clipped {
+            Headless::new(320.0, 200.0, || ui! { Clipped {} })
+        } else {
+            Headless::new(320.0, 200.0, || ui! { Overflowing {} })
+        };
+        let frame = CpuRenderer::new().render(&h.settle(), 320, 200, 1.0);
+        dump(&frame, if clipped { "clipped" } else { "overflowing" });
+        assert_eq!(h.rect_of("Go"), Some(Rect::new(70.0, 60.0, 120.0, 80.0)));
+        assert_eq!(rgb(&frame, 95.0, 70.0, 1.0), RED);
+        assert_eq!(h.ui().cursor_at(95.0, 70.0), serge::Cursor::Pointer);
+        for (x, y) in [(150.0, 70.0), (95.0, 100.0)] {
+            assert_eq!(rgb(&frame, x, y, 1.0) == RED, !clipped, "({x}, {y})");
+            let cursor = if clipped {
+                serge::Cursor::Default
+            } else {
+                serge::Cursor::Pointer
+            };
+            assert_eq!(h.ui().cursor_at(x, y), cursor, "({x}, {y})");
+        }
+    }
+}
+
+#[path = "support/layout.rs"]
+mod layout;
+
+/// Taffy lays out wrapping, absolute and clipping views where the browser
+/// does (`tests/web.rs`).
+#[test]
+fn wrapped_and_positioned_views_get_the_browser_boxes() {
+    let h = Headless::new(layout::WIDTH, 300.0, || ui! { layout::Wrapped {} });
+    let boxes: Vec<Rect> = h
+        .ui()
+        .widgets(Kind::View)
+        .into_iter()
+        .map(|(r, _)| r)
+        .collect();
+    assert_eq!(boxes, layout::BOXES);
+}

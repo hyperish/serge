@@ -31,6 +31,16 @@ pub(crate) fn content(n: &NNode) -> Rect {
     )
 }
 
+/// The box a widget with overflow clips its children to: inside the border,
+/// as CSS clips to the padding box. The canvas clips in [`draw`].
+fn child_clip(n: &NNode) -> Option<Rect> {
+    match n.kind {
+        NKind::Widget(Kind::Canvas) => None,
+        NKind::Widget(_) if n.style.clips() => Some(n.rect.inset(px(n.style.border_width))),
+        _ => None,
+    }
+}
+
 fn label(n: &NNode) -> (&str, bool) {
     match n.kind {
         NKind::Widget(Kind::Input) if n.input.is_empty() => {
@@ -198,10 +208,14 @@ fn visit(
     if let NKind::Widget(kind) = n.kind {
         draw(tree, id, n, kind, text, theme, dy, out);
     }
+    let clip = child_clip(n);
+    if let Some(r) = clip {
+        out.push(ScenePrimitive::PushClip(shift(r, dy)));
+    }
     for &c in &n.children {
         visit(tree, c, text, theme, dy, out);
     }
-    if matches!(n.kind, NKind::Widget(Kind::Canvas)) {
+    if clip.is_some() || matches!(n.kind, NKind::Widget(Kind::Canvas)) {
         out.push(ScenePrimitive::PopClip);
     }
 }
@@ -463,14 +477,22 @@ fn paint_cmd(
 }
 
 /// The interactive widget under `(x, y)` (window coordinates), innermost
-/// first.
+/// first. A widget clipped away by an ancestor's overflow is not hit.
 pub(crate) fn hit(tree: &Tree, x: f32, y: f32) -> Option<usize> {
+    fn visit(tree: &Tree, id: usize, p: Point, found: &mut Option<usize>) {
+        let Some(n) = tree.node(id) else { return };
+        if n.focusable() && n.rect.contains(p) {
+            *found = Some(id);
+        }
+        if child_clip(n).is_some_and(|r| !r.contains(p)) {
+            return;
+        }
+        for &c in &n.children {
+            visit(tree, c, p, found);
+        }
+    }
     let p = Point::new(x, y + tree.scroll_y);
     let mut found = None;
-    tree.walk(tree.root, &mut |id, n| {
-        if n.focusable() && n.rect.contains(p) {
-            found = Some(id);
-        }
-    });
+    visit(tree, tree.root, p, &mut found);
     found
 }

@@ -266,8 +266,8 @@ pub fn hydrated<T: hyve::api::Wire + hyve::validate::Validate>(
 }
 
 pub use serge_style::{
-    Color, ContrastIssue, Layout, Length, Palette, StyleColor, Theme, ThemeColor, pct, px, rem,
-    scale,
+    Color, ContrastIssue, Layout, Length, Overflow, Palette, Position, StyleColor, Theme,
+    ThemeColor, pct, px, rem, scale,
 };
 
 /// `serge.css` of an app with `palette`: theme variables and widget styles
@@ -351,7 +351,7 @@ pub mod prelude {
         navigate, px, sleep, spawn, ui,
     };
     pub use serge_core::{native, web};
-    pub use serge_style::{Align, Layout, StyleColor, ThemeColor, scale};
+    pub use serge_style::{Align, Layout, Overflow, Position, StyleColor, ThemeColor, scale};
 }
 
 #[doc(hidden)]

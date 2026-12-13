@@ -3,7 +3,7 @@
 //! the properties its `ui!` set ([`props_css`]); its kind's defaults are a
 //! class rule in `serge.css`.
 
-use crate::{Align, Layout, Length, ROOT_FONT_SIZE, StyleColor, ThemeColor};
+use crate::{Align, Layout, Length, Overflow, Position, ROOT_FONT_SIZE, StyleColor, ThemeColor};
 
 /// One style property and its value.
 #[derive(Clone, PartialEq, Debug)]
@@ -46,6 +46,32 @@ pub enum StyleProp {
     FontWeight(u16),
     /// Share of free main-axis space.
     Grow(f32),
+    /// Minimum height.
+    MinHeight(Length),
+    /// Maximum height.
+    MaxHeight(Length),
+    /// Whether children wrap onto new lines when they do not fit.
+    Wrap(bool),
+    /// Main-axis size before growing and shrinking (`flex-basis`).
+    Basis(Length),
+    /// Overflow in both axes.
+    Overflow(Overflow),
+    /// Horizontal overflow.
+    OverflowX(Overflow),
+    /// Vertical overflow.
+    OverflowY(Overflow),
+    /// Positioning.
+    Position(Position),
+    /// All four insets.
+    Inset(Length),
+    /// Top inset.
+    Top(Length),
+    /// Right inset.
+    Right(Length),
+    /// Bottom inset.
+    Bottom(Length),
+    /// Left inset.
+    Left(Length),
 }
 
 /// A resolved style: every property has a value (the defaults, then the
@@ -89,6 +115,28 @@ pub struct Style {
     pub font_weight: u16,
     /// Flex grow.
     pub grow: f32,
+    /// Minimum height.
+    pub min_height: Length,
+    /// Maximum height.
+    pub max_height: Length,
+    /// Children wrap.
+    pub wrap: bool,
+    /// Flex basis.
+    pub basis: Length,
+    /// Horizontal overflow.
+    pub overflow_x: Overflow,
+    /// Vertical overflow.
+    pub overflow_y: Overflow,
+    /// Positioning.
+    pub position: Position,
+    /// Top inset.
+    pub top: Length,
+    /// Right inset.
+    pub right: Length,
+    /// Bottom inset.
+    pub bottom: Length,
+    /// Left inset.
+    pub left: Length,
 }
 
 impl Default for Style {
@@ -112,6 +160,17 @@ impl Default for Style {
             font_size: Length::Rem(1.0),
             font_weight: 400,
             grow: 0.0,
+            min_height: Length::Auto,
+            max_height: Length::Auto,
+            wrap: false,
+            basis: Length::Auto,
+            overflow_x: Overflow::Visible,
+            overflow_y: Overflow::Visible,
+            position: Position::Relative,
+            top: Length::Auto,
+            right: Length::Auto,
+            bottom: Length::Auto,
+            left: Length::Auto,
         }
     }
 }
@@ -142,7 +201,34 @@ impl Style {
             StyleProp::FontSize(v) => self.font_size = v,
             StyleProp::FontWeight(v) => self.font_weight = v,
             StyleProp::Grow(v) => self.grow = v,
+            StyleProp::MinHeight(v) => self.min_height = v,
+            StyleProp::MaxHeight(v) => self.max_height = v,
+            StyleProp::Wrap(v) => self.wrap = v,
+            StyleProp::Basis(v) => self.basis = v,
+            StyleProp::Overflow(v) => {
+                self.overflow_x = v;
+                self.overflow_y = v;
+            }
+            StyleProp::OverflowX(v) => self.overflow_x = v,
+            StyleProp::OverflowY(v) => self.overflow_y = v,
+            StyleProp::Position(v) => self.position = v,
+            StyleProp::Inset(v) => {
+                self.top = v;
+                self.right = v;
+                self.bottom = v;
+                self.left = v;
+            }
+            StyleProp::Top(v) => self.top = v,
+            StyleProp::Right(v) => self.right = v,
+            StyleProp::Bottom(v) => self.bottom = v,
+            StyleProp::Left(v) => self.left = v,
         }
+    }
+
+    /// Whether the box clips its children: either axis is not
+    /// [`Overflow::Visible`], as on the web.
+    pub fn clips(&self) -> bool {
+        self.overflow_x != Overflow::Visible || self.overflow_y != Overflow::Visible
     }
 
     /// Font size in logical pixels.
@@ -150,8 +236,10 @@ impl Style {
         self.font_size.px().unwrap_or(ROOT_FONT_SIZE)
     }
 
-    /// Every property as CSS declarations, the same in every theme: the
-    /// rule all widget classes start from in `serge.css`.
+    /// The rule all widget classes start from in `serge.css`, the same in
+    /// every theme. The properties whose CSS initial value is serge's
+    /// default (min/max height, wrap, basis, overflow, insets) are left out,
+    /// so form controls keep the browser's own overflow.
     pub fn to_css(&self) -> String {
         let props = [
             StyleProp::Layout(self.layout),
@@ -172,6 +260,7 @@ impl Style {
             StyleProp::FontSize(self.font_size),
             StyleProp::FontWeight(self.font_weight),
             StyleProp::Grow(self.grow),
+            StyleProp::Position(self.position),
         ];
         let mut out = Declarations::default();
         out.push("display", "flex".into());
@@ -206,7 +295,8 @@ impl Declarations {
         self.0.push((name, value));
     }
 
-    /// `padding` covers the four sides set before it.
+    /// A shorthand (`padding`, `overflow`, `inset`) covers the longhands set
+    /// before it.
     fn shorthand(&mut self, name: &'static str, value: String, longhands: &[&str]) {
         self.0.retain(|(n, _)| !longhands.contains(n));
         self.push(name, value);
@@ -252,6 +342,23 @@ impl Declarations {
             StyleProp::FontSize(v) => self.push("font-size", v.css()),
             StyleProp::FontWeight(v) => self.push("font-weight", v.to_string()),
             StyleProp::Grow(v) => self.push("flex-grow", v.to_string()),
+            StyleProp::MinHeight(v) => self.push("min-height", v.css()),
+            StyleProp::MaxHeight(v) => self.push("max-height", max_css(v)),
+            StyleProp::Wrap(v) => self.push("flex-wrap", if v { "wrap" } else { "nowrap" }.into()),
+            StyleProp::Basis(v) => self.push("flex-basis", v.css()),
+            StyleProp::Overflow(v) => {
+                self.shorthand("overflow", v.css().into(), &["overflow-x", "overflow-y"])
+            }
+            StyleProp::OverflowX(v) => self.push("overflow-x", v.css().into()),
+            StyleProp::OverflowY(v) => self.push("overflow-y", v.css().into()),
+            StyleProp::Position(v) => self.push("position", v.css().into()),
+            StyleProp::Inset(v) => {
+                self.shorthand("inset", v.css(), &["top", "right", "bottom", "left"])
+            }
+            StyleProp::Top(v) => self.push("top", v.css()),
+            StyleProp::Right(v) => self.push("right", v.css()),
+            StyleProp::Bottom(v) => self.push("bottom", v.css()),
+            StyleProp::Left(v) => self.push("left", v.css()),
         }
     }
 
@@ -290,7 +397,7 @@ fn max_css(v: Length) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Color, px, rem};
+    use crate::{Color, pct, px, rem};
 
     #[test]
     fn styles_apply_in_order() {
@@ -333,5 +440,36 @@ mod tests {
             props_css(&[StyleProp::Padding(px(2.0)), StyleProp::PaddingY(px(8.0))]),
             "padding: 2px; padding-top: 8px; padding-bottom: 8px;"
         );
+    }
+
+    #[test]
+    fn layout_properties_write_their_css() {
+        let props = [
+            StyleProp::Wrap(true),
+            StyleProp::Basis(rem(15.0)),
+            StyleProp::OverflowX(Overflow::Scroll),
+            StyleProp::Overflow(Overflow::Hidden),
+            StyleProp::Position(Position::Absolute),
+            StyleProp::Top(px(2.0)),
+            StyleProp::Inset(px(0.0)),
+            StyleProp::Right(pct(10.0)),
+            StyleProp::MaxHeight(Length::Auto),
+            StyleProp::MinHeight(px(40.0)),
+        ];
+        assert_eq!(
+            props_css(&props),
+            "flex-wrap: wrap; flex-basis: 15rem; overflow: hidden; position: absolute; inset: 0px; right: 10%; max-height: none; min-height: 40px;"
+        );
+        let mut s = Style::default();
+        for p in &props {
+            s.apply(p);
+        }
+        assert!(s.clips());
+        assert_eq!((s.top, s.right, s.left), (px(0.0), pct(10.0), px(0.0)));
+        assert_eq!(s.position, Position::Absolute);
+        assert!(!Style::default().clips());
+        let base = Style::default().to_css();
+        assert!(base.ends_with("position: relative;"), "{base}");
+        assert!(!base.contains("overflow"), "{base}");
     }
 }

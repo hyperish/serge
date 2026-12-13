@@ -2,13 +2,15 @@
 //! upstream 0064bd54cbe38bf1d8bcd6ec6ab0704d45fb048a, MIT (see LICENSE).
 //! NodeId is already Serge's dense scene index. Children belong to the scene,
 //! and rounding writes directly to the output boxes consumed by paint and hit testing.
+//! Absolute boxes are laid out by their containing block (every serge widget
+//! is one) and kept in per-node hoisted lists, as upstream's `TaffyView` does.
 use super::{LayoutBox, LayoutNode, WidthHint, to_taffy};
 use serge_style::Length;
 use taffy::{
     Cache, CacheTree, Layout, LayoutContainingBlock, LayoutFlexboxContainer, LayoutInput,
     LayoutOutput, LayoutPartialTree, RoundTree, RunMode, TraversePartialTree, TraverseTree,
     compute_cached_layout, compute_flexbox_layout, compute_hidden_layout, compute_leaf_layout,
-    compute_root_layout,
+    compute_oof_layout, compute_root_layout,
     prelude::{AvailableSpace, Dimension, LengthPercentageAuto, NodeId, Size},
     round_layout,
 };
@@ -21,6 +23,8 @@ struct SceneTree<'a> {
     caches: Vec<Cache>,
     unrounded: Vec<Layout>,
     boxes: Vec<LayoutBox>,
+    /// The out-of-flow boxes each node is the containing block of.
+    hoisted: Vec<Vec<NodeId>>,
     measure: &'a mut Measure<'a>,
 }
 
@@ -44,6 +48,7 @@ pub(super) fn compute(
         caches: vec![Cache::new(); nodes.len()],
         unrounded: vec![Layout::new(); nodes.len()],
         boxes: vec![LayoutBox::default(); nodes.len()],
+        hoisted: vec![Vec::new(); nodes.len()],
         measure,
     };
     let available = Size {
@@ -96,7 +101,13 @@ impl LayoutPartialTree for SceneTree<'_> {
         compute_cached_layout(self, id, inputs, |tree, id, inputs| {
             let i = usize::from(id);
             if !tree.nodes[i].children.is_empty() {
-                return compute_flexbox_layout(tree, id, inputs);
+                let mut output = compute_flexbox_layout(tree, id, inputs);
+                // Inside the cache closure, and only in full layout passes,
+                // as upstream: a measure pass must not write hoisted boxes.
+                if inputs.run_mode == RunMode::PerformLayout {
+                    compute_oof_layout(tree, id, &mut output);
+                }
+                return output;
             }
             compute_leaf_layout(
                 inputs,
@@ -152,7 +163,6 @@ impl LayoutFlexboxContainer for SceneTree<'_> {
     }
 }
 
-// Serge styles produce in-flow flex nodes. Viewport overlays are composed by the renderer.
 impl LayoutContainingBlock for SceneTree<'_> {
     type OofItemStyle<'a>
         = &'a taffy::Style
@@ -161,9 +171,11 @@ impl LayoutContainingBlock for SceneTree<'_> {
     fn get_oof_item_style(&self, id: NodeId) -> &taffy::Style {
         self.get_core_container_style(id)
     }
-    fn clear_hoisted_children(&mut self, _: NodeId) {}
-    fn add_hoisted_children(&mut self, _: NodeId, hoisted: &[NodeId]) {
-        assert!(hoisted.is_empty());
+    fn clear_hoisted_children(&mut self, id: NodeId) {
+        self.hoisted[usize::from(id)].clear();
+    }
+    fn add_hoisted_children(&mut self, id: NodeId, hoisted: &[NodeId]) {
+        self.hoisted[usize::from(id)].extend_from_slice(hoisted);
     }
 }
 
@@ -179,13 +191,13 @@ impl RoundTree for SceneTree<'_> {
             height: layout.size.height,
         };
     }
-    fn is_out_of_flow(&self, _: NodeId) -> bool {
-        false
+    fn is_out_of_flow(&self, id: NodeId) -> bool {
+        self.styles[usize::from(id)].position.is_out_of_flow()
     }
-    fn hoisted_child_count(&self, _: NodeId) -> usize {
-        0
+    fn hoisted_child_count(&self, id: NodeId) -> usize {
+        self.hoisted[usize::from(id)].len()
     }
-    fn get_hoisted_child_id(&self, _: NodeId, _: usize) -> NodeId {
-        unreachable!("no out-of-flow boxes")
+    fn get_hoisted_child_id(&self, id: NodeId, index: usize) -> NodeId {
+        self.hoisted[usize::from(id)][index]
     }
 }
