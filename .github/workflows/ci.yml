@@ -162,6 +162,8 @@ jobs:
           CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-cli/tests/reload.py "$PWD/target/debug/hyve-serge"
       - name: Verify production bundle and guard in Chrome
         run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-playground/tests/browser/production.py
+      - name: Verify the static site export in Chrome
+        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-site/tests/static_site.py
       - name: Verify WebTransport and both WebSocket rails in Chrome
         run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-playground/tests/browser/realtime.py
       - name: Save a playground project from Chrome through the server guard to SQLite
