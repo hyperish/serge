@@ -118,11 +118,15 @@ impl Tones {
 fn item_paths_are_template_constants() {
     let local = ThemeColor::Muted;
     assert_eq!(
-        baked(ui! { Text { color: ThemeColor::Muted, padding: scale::SPACE_2, background: self::TINT, align: Align::Center, "items" } }),
+        baked(
+            ui! { Text { color: ThemeColor::Muted, padding: scale::SPACE_2, background: self::TINT, align: Align::Center, "items" } }
+        ),
         [true, true, true, true]
     );
     assert_eq!(
-        baked(ui! { Text { color: local, background: TINT, border_color: ThemeColor::Border.with_alpha(0.5), "per widget" } }),
+        baked(
+            ui! { Text { color: local, background: TINT, border_color: ThemeColor::Border.with_alpha(0.5), "per widget" } }
+        ),
         [false, false, false]
     );
     assert_eq!(baked(Tones::text()), [false]);
