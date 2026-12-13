@@ -5631,6 +5631,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serge-site"
+version = "0.1.4"
+dependencies = [
+ "hyve",
+ "serge",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "serge-style"
 version = "0.1.4"
 

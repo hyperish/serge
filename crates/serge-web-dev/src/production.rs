@@ -443,6 +443,16 @@ pub fn build_production(
         1,
     );
     let routes = routes(ws, package, opts, stage.path(), &shell, &id)?;
+    // `public/` goes to the root as it is (docs/03-adapters-and-pipeline.md
+    // §3.5). Checked before anything is written.
+    let public = crate::public::files(package)?;
+    crate::public::check(
+        &public,
+        routes
+            .iter()
+            .filter(|r| r.file().is_some() && !r.pattern().contains('{'))
+            .map(SergeRoute::pattern),
+    )?;
     let m = SergeBundleManifest {
         version: 1,
         build_id: id,
@@ -461,6 +471,9 @@ pub fn build_production(
     }
     for (file, data) in &checked.pages {
         atomic_file(&dir.join(file), data)?;
+    }
+    for (name, bytes) in &public {
+        atomic_file(&dir.join(name), bytes)?;
     }
     if !opts.release {
         // Keep the loose debug files used by existing local tools.

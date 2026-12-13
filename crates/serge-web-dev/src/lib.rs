@@ -11,6 +11,7 @@
 
 mod bundle;
 mod production;
+mod public;
 mod server;
 mod tools;
 mod workspace;
