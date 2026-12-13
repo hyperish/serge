@@ -408,7 +408,7 @@ pub mod prelude {
         RequireAuth, Run, SergeApp, SharedRingBuf, UiFeature, back, component, feature, location,
         navigate, px, sleep, spawn, ui,
     };
-    pub use serge_core::{native, web};
+    pub use serge_core::{Head, Icon, native, web};
     pub use serge_style::{Align, Layout};
 }
 

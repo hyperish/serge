@@ -218,7 +218,7 @@ pub fn run(app: serge_router::Assembled) {
         web_sys::console::error_1(&format!("serge: {info}").into());
     }));
     let doc = document();
-    doc.set_title(&app.title);
+    let title = follow_head_title(&app.title);
     apply_listed_paths(&doc, &app);
     let history = Rc::new(BrowserHistory);
     let app = app.with_history(history);
@@ -234,6 +234,65 @@ pub fn run(app: serge_router::Assembled) {
     let root = page_root();
     let mounted = mount(&root, scope, move || app.element());
     std::mem::forget(mounted);
+    // No `Head` set a title: the app's.
+    title.apply();
+}
+
+/// `document.title` as the page's `Head` nodes set it
+/// (`docs/03-adapters-and-pipeline.md` §3.4): the title of the last `Head`
+/// still mounted that names one, else the app's title. A hydrated page so
+/// keeps the title the build gave it, and client navigation updates it.
+#[doc(hidden)]
+pub struct HeadTitle {
+    titles: RefCell<Vec<(u64, String)>>,
+    next: std::cell::Cell<u64>,
+    fallback: String,
+}
+
+impl HeadTitle {
+    /// Sets `document.title` from the titles now mounted.
+    pub fn apply(&self) {
+        let titles = self.titles.borrow();
+        let title = titles
+            .last()
+            .map_or(self.fallback.as_str(), |t| t.1.as_str());
+        if document().title() != title {
+            document().set_title(title);
+        }
+    }
+}
+
+impl serge_core::HeadSink for HeadTitle {
+    fn add(&self, head: Rc<serge_core::HeadSpec>) -> u64 {
+        let id = self.next.get() + 1;
+        self.next.set(id);
+        if let Some(title) = &head.title {
+            self.titles.borrow_mut().push((id, title.clone()));
+            self.apply();
+        }
+        id
+    }
+
+    fn remove(&self, id: u64) {
+        let had = self.titles.borrow().iter().any(|t| t.0 == id);
+        if had {
+            self.titles.borrow_mut().retain(|t| t.0 != id);
+            self.apply();
+        }
+    }
+}
+
+/// Has `Head` nodes set `document.title` from now on, with `fallback` when
+/// none names a title. [`run`] calls it; public for the browser tests.
+#[doc(hidden)]
+pub fn follow_head_title(fallback: &str) -> Rc<HeadTitle> {
+    let sink = Rc::new(HeadTitle {
+        titles: RefCell::new(Vec::new()),
+        next: std::cell::Cell::new(0),
+        fallback: fallback.to_owned(),
+    });
+    serge_core::set_head_sink(Some(sink.clone()));
+    sink
 }
 
 /// The listed paths of parameterised `hydrate` routes, from the data block

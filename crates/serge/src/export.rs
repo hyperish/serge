@@ -63,10 +63,10 @@ fn v2(app: Assembled, request: &Path, output: &Path) -> Result<(), String> {
     let mut pages = Vec::new();
     for route in &routes {
         for path in &route.paths {
-            pages.push(page(&app, &request, Some(path)));
+            pages.push(page(&app, &request, Some(path))?);
         }
     }
-    pages.push(page(&app, &request, None));
+    pages.push(page(&app, &request, None)?);
     let assets = SINK
         .with(|s| s.borrow_mut().take())
         .map(|s| s.written)
@@ -84,27 +84,41 @@ fn v2(app: Assembled, request: &Path, output: &Path) -> Result<(), String> {
     std::fs::write(output, json).map_err(|e| format!("{}: {e}", output.display()))
 }
 
-/// One page: `path`, or the not-found page (`None`, status 404, noindex).
-fn page(app: &Assembled, request: &ExportRequest, path: Option<&str>) -> ExportPage {
+/// One page: `path`, or the not-found page (`None`, status 404, noindex),
+/// with the head its `Head` nodes give it (§3.4).
+fn page(
+    app: &Assembled,
+    request: &ExportRequest,
+    path: Option<&str>,
+) -> Result<ExportPage, String> {
     // The not-found page has no address of its own; its location reads
     // `/404`.
     app.set_history(Rc::new(MemoryHistory::new(path.unwrap_or("/404"))));
-    let html = serge_web_ssr::render_element(&app.scope, &Theme::LIGHT, || match path {
+    let (html, head) = serge_web_ssr::render_page(&app.scope, &Theme::LIGHT, || match path {
         Some(_) => app.element(),
         None => app.not_found_element(),
     });
-    ExportPage {
+    let mut head = head;
+    head.noindex |= path.is_none();
+    let origin = request.origin.as_deref();
+    let canonical = path.and_then(|p| {
+        let made = origin.map(|o| canonical_url(o, p, request.trailing_slash));
+        head.canonical_url(origin, made)
+    });
+    let tags = head
+        .tags(canonical.as_deref(), origin)
+        .map_err(|e| format!("{}: {e}", path.unwrap_or("the not-found page")))?;
+    Ok(ExportPage {
         path: path.map(str::to_owned),
         status: if path.is_some() { 200 } else { 404 },
-        title: app.title.clone(),
-        head: String::new(),
-        canonical: path
-            .zip(request.origin.as_deref())
-            .map(|(p, o)| canonical_url(o, p, request.trailing_slash)),
-        noindex: path.is_none(),
+        title: head.title.clone().unwrap_or_else(|| app.title.clone()),
+        icon: head.has_icon(),
+        head: tags,
+        canonical,
+        noindex: head.noindex,
         html,
-        redirect_from: Vec::new(),
-    }
+        redirect_from: head.redirect_from,
+    })
 }
 
 struct AssetSink {

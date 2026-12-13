@@ -540,6 +540,71 @@ fn only_the_listed_paths_of_a_hydrated_pattern_are_drawn() {
 }
 
 #[component]
+pub fn TitledHome() -> Element {
+    ui! {
+        Stack {
+            // A `Head` anywhere in the tree counts, here inside a card.
+            Card { Head { title: "Home page", description: "The start" } }
+            Text { "Home" }
+            Link { to: "/plain", "Plain" }
+            Link { to: "/live", "Live" }
+        }
+    }
+}
+
+#[component]
+pub fn Plain() -> Element {
+    ui! { Stack { Text { "Plain" } Link { to: "/live", "Live" } } }
+}
+
+#[component]
+pub fn LiveTitle() -> Element {
+    let n = signal(1);
+    ui! {
+        Stack {
+            Head { title: format!("Count {}", n()) }
+            Button { text: "More", clicked => { n.set(n.get() + 1); } }
+        }
+    }
+}
+
+/// `document.title` follows the page's `Head` (`docs/03-adapters-and-pipeline.md`
+/// §3.4): the screen's title over the layout's, the layout's when the
+/// screen sets none, a title that reads a signal as it changes, and the
+/// app's title once nothing sets one.
+#[wasm_bindgen_test]
+fn the_document_title_follows_the_mounted_heads() {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let before = doc.title();
+    let title = serge_web_dom::follow_head_title("Site");
+    let app = SergeApp::new()
+        .layout(|screen| ui! { View { Head { title: "Site default" } {screen} } })
+        .feature(
+            feature()
+                .route("/", TitledHome)
+                .route("/plain", Plain)
+                .route("/live", LiveTitle),
+        )
+        .start_path("/")
+        .assemble()
+        .unwrap();
+    let c = container();
+    let mounted = mount(&c, app.scope.clone(), move || app.element());
+    title.apply();
+    assert_eq!(doc.title(), "Home page");
+    find(&c, ".serge-link", "Plain").click();
+    assert_eq!(doc.title(), "Site default");
+    find(&c, ".serge-link", "Live").click();
+    assert_eq!(doc.title(), "Count 1");
+    find(&c, ".serge-button", "More").click();
+    assert_eq!(doc.title(), "Count 2");
+    mounted.unmount();
+    assert_eq!(doc.title(), "Site");
+    serge_core::set_head_sink(None);
+    doc.set_title(&before);
+}
+
+#[component]
 pub fn LinkTargets() -> Element {
     let to = signal(String::from("notes/1"));
     ui! {
