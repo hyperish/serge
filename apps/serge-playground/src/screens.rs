@@ -34,7 +34,8 @@ pub fn Shell(auth: Ctx<AuthState>, session: Ctx<PlaygroundSession>, children: El
     let signing_out = signal(false);
     ui! {
         View { padding: 20px, gap: 16px,
-            Stack { layout: h_stack, gap: 16px, align: Align::Center,
+            // Wraps on a phone instead of squeezing the links.
+            Stack { layout: h_stack, wrap: true, gap: 16px, align: Align::Center,
                 Text { font_size: 18px, font_weight: 700, "serge" }
                 NavLink { to: "/", label: "Home" }
                 NavLink { to: "/counter", label: "Counter" }
