@@ -278,6 +278,29 @@ fn the_build_writes_a_static_site_folder() {
     );
     assert!(headers.contains(serge_web_ssr::CONTENT_SECURITY_POLICY));
 
+    // Under `hyve build` the folder is reported for hyve to show last.
+    let report = site.with_extension("report");
+    let run = Command::new(env!("CARGO_BIN_EXE_hyve-serge"))
+        .args(["build", "--debug", "-p", "serge-site", "--out"])
+        .arg(&out)
+        .arg("--site-out")
+        .arg(&site)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("HYVE_STAGE_REPORT", &report)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&run.stderr).contains("wrangler"));
+    assert_eq!(
+        std::fs::read_to_string(&report).unwrap(),
+        format!("site\tserge-site\t{}\n", site.display())
+    );
+    let _ = std::fs::remove_file(report);
+
     // A second build replaces the folder.
     let stale = site.join("docs/stale.html");
     std::fs::write(&stale, "old").unwrap();

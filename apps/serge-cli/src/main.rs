@@ -231,12 +231,36 @@ fn build(args: &[String]) -> Result<(), Fail> {
         eprintln!("hyve-serge: {} → {}", app.name, b.dir.display());
         if let Some(site) = &b.site {
             // A static site (`site = { origin = .. }`): the folder a static
-            // host serves, and how to put it on Cloudflare Pages.
+            // host serves, and how to put it on Cloudflare Pages. Under
+            // `hyve build` the deploy line is hyve's to show, after Cargo's
+            // output (`HYVE_STAGE_REPORT`, hyve docs/01 정적 사이트).
             eprintln!("hyve-serge: {} static site → {}", app.name, site.display());
-            eprintln!("  deploy: wrangler pages deploy {}", site.display());
+            if !report_site(&app.name, site) {
+                eprintln!("  deploy: wrangler pages deploy {}", site.display());
+            }
         }
     }
     Ok(())
+}
+
+/// Appends `site\t<package>\t<folder>` to the report file `hyve build`
+/// names in `HYVE_STAGE_REPORT`; false when there is none or it cannot be
+/// written.
+fn report_site(package: &str, site: &std::path::Path) -> bool {
+    use std::io::Write;
+    let Some(report) = std::env::var_os("HYVE_STAGE_REPORT") else {
+        return false;
+    };
+    let site = std::env::current_dir().map_or_else(|_| site.to_owned(), |here| here.join(site));
+    let Some(folder) = site.to_str().filter(|f| !f.contains(['\t', '\n'])) else {
+        return false;
+    };
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(report)
+        .and_then(|mut f| writeln!(f, "site\t{package}\t{folder}"))
+        .is_ok()
 }
 
 fn dev(args: &[String]) -> Result<(), Fail> {
