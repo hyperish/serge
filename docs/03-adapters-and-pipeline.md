@@ -305,7 +305,14 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 - **언어**: 영어가 먼저이므로(확정, 2026-12-08) 셸의 `lang="en"`을 그대로 씁니다. 페이지별 `lang`은 `/ko/`를 더할 때 이 API에 더합니다.
 - **앱 쪽 API**: `ui!`의 `Head { .. }` 노드입니다(`01-dx-and-dsl.md` §1의 "콘텐츠 위젯과 head"). 모으는 방식의 레퍼런스는 `leptos_meta`입니다(`02-architecture.md` §3 끝).
 
-**지금 코드 (41dea66)**: 페이지별 head가 없습니다. 기본 셸의 `<title>`은 패키지 이름이고(`crates/serge-web-dev/src/bundle.rs:34, 149`), `lang="en"`과 빈 아이콘이 고정입니다(같은 파일 30, 35). 프로덕션 빌드는 `serge-build` meta만 더합니다(`crates/serge-web-dev/src/production.rs:440-444`). wasm은 실행되면 `document.title`을 `SergeApp::title`로 덮고(`crates/serge-web-dom/src/lib.rs:254`), 그 기본값은 `"serge"`입니다(`crates/serge-router/src/lib.rs:189`).
+**지금 코드 (2026-12-14)**: 위대로 구현했습니다.
+- `Head`는 `serge-core`의 빌더이고(`crates/serge-core/src/head.rs`), 타깃마다 설치하는 `HeadSink`에 자기가 정한 항목을 넘긴 뒤 본문에는 아무것도 그리지 않습니다. 렌더러(`render.rs`)는 바뀌지 않았습니다.
+- 모으기·합치기·직렬화는 `crates/serge-web-ssr/src/head.rs`입니다. `render_page`가 렌더하며 `Head`를 트리 순서로 모으고, `PageHead::merge`가 항목마다 마지막 값을 고르며(`icons`는 목록째, `redirect_from`은 모두), `PageHead::tags`가 이스케이프한 태그를 냅니다. JSON-LD는 JSON인지 확인하고, 아니면 그 페이지의 export가 실패합니다.
+- export v2(§3.3)가 페이지마다 제목, 태그, canonical, noindex, 아이콘 여부, `redirectFrom`을 넘깁니다. 제목은 페이지의 `Head`, 없으면 `SergeApp::title`입니다. not-found 페이지는 noindex 태그를 갖고 canonical이 없습니다(`crates/serge/src/export.rs`).
+- 빌더는 셸의 `<title>`을 바꾸고 나머지 태그를 `</head>` 앞에 넣습니다. 아이콘을 링크한 페이지와, `public/favicon.ico`가 있는 앱의 모든 페이지와 셸에서는 빈 아이콘을 뺍니다(`crates/serge-web-dev/src/pages.rs`, `production.rs`).
+- 브라우저에서는 `serge_web_dom::run`이 `document.title`을 `Head`에 맡깁니다(`crates/serge-web-dom/src/lib.rs`의 `HeadTitle`). 마운트할 때 `app.title`로 먼저 덮지 않으므로, 하이드레이션하는 페이지는 빌드가 준 제목을 그대로 가집니다.
+- 시험: `crates/serge-core/src/head.rs`·`crates/serge-web-ssr/src/head.rs`의 단위 시험, `crates/serge/tests/export.rs`, `crates/serge/tests/web.rs`의 `the_document_title_follows_the_mounted_heads`(카드 안에 둔 `Head`, 레이아웃의 기본값, 이동과 시그널), `apps/serge-cli/tests/site.rs`의 `every_page_gets_its_title_and_head`. 하이드레이션 전후의 `#serge-root`와 `<title>`을 브라우저에서 비교하는 시험은 정적 export(§3.6)의 브라우저 시험과 함께 둡니다.
+- 41dea66에는 페이지별 head가 없었습니다. 셸의 `<title>`은 패키지 이름이었고, wasm이 실행되면 `document.title`을 `SergeApp::title`(기본 `"serge"`)로 덮었습니다.
 
 <a id="public-files"></a>
 

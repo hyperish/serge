@@ -88,7 +88,7 @@
     - SSG 경로는 그 Cargo 목록뿐이고, 모든 SSG 페이지가 wasm을 부르는 같은 셸로 나가 하이드레이션합니다(`crates/serge-web-dev/src/production.rs:296-321`, `:436-445`, `crates/serge-web-dev/src/bundle.rs:39`).
     - 하이드레이션 뒤 제목은 `app.title`로 덮입니다(`crates/serge-web-dom/src/lib.rs:254`).
     - 클라이언트 라우터는 모르는 경로를 "No screen for {path}"로 바꿉니다(`crates/serge-router/src/lib.rs:562-565`).
-  - **구현 상태**: 구현했습니다(2026-12-14). 선언은 `.static_route`·`.hydrate_route`·`.paths(..)`이고(`01-dx-and-dsl.md` "전달 방식과 경로 나열"), 클라이언트 라우터는 not-found 화면과 나열한 경로를 압니다. 위 "지금"은 41dea66의 모습입니다. head API가 클라이언트의 제목을 맡는 일과 하이드레이션 전후를 비교하는 CI는 M1의 head 단계에 남았습니다. [라우트별 전달 방식](03-adapters-and-pipeline.md#route-delivery)
+  - **구현 상태**: 구현했습니다(2026-12-14). 선언은 `.static_route`·`.hydrate_route`·`.paths(..)`이고(`01-dx-and-dsl.md` "전달 방식과 경로 나열"), 클라이언트 라우터는 not-found 화면과 나열한 경로를 압니다. 위 "지금"은 41dea66의 모습입니다. 클라이언트의 제목도 head API가 맡습니다(2026-12-14, [페이지별 head](03-adapters-and-pipeline.md#page-head)). 하이드레이션 전후를 브라우저에서 비교하는 CI는 정적 export의 브라우저 시험과 함께 둡니다. [라우트별 전달 방식](03-adapters-and-pipeline.md#route-delivery)
 - **정적 호스트: export 어댑터와 이전 에셋 예외** (제안, 2026-12-08)
   - **결정**: 검증된 번들을 plain 파일 폴더로 바꿔 쓰는 출력을 `serge-web-dev`에 둡니다.
     - 내보내는 것: 라우트마다 HTML, 해시 에셋(`assets/`), `404.html`, `public/`의 루트 파일, `sitemap.xml`, `robots.txt`, `_redirects`(301). 폴더의 자리는 M1에서 정합니다.

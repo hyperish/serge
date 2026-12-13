@@ -183,7 +183,8 @@ pub fn InstallPage() -> Element {
   - `canonical`은 적지 않으면 사이트 origin(`[package.metadata.serge] site = { origin = "https://hyperish.co" }`)과 라우트 경로로 만듭니다. `json_ld`는 직렬화한 JSON의 `<`를 모두 `\u003c`로 바꿔 `<script type="application/ld+json">`에 넣습니다(`03-adapters-and-pipeline.md` §3.4).
   - 같은 항목이 여럿이면 트리 순서로 마지막 값을 씁니다. 그래서 `.layout(..)`이 `{screen}` 앞에 둔 `Head`는 기본값이 되고, 화면의 `Head`가 그것을 덮습니다.
   - SSR·SSG는 이것을 `<head>`에 씁니다. 하이드레이션하는 라우트에서는 클라이언트의 `document.title`도 이 값을 따르고, `app.title`이 덮지 않습니다. 네이티브는 아무것도 하지 않습니다.
-  - 지금: head API가 없습니다. 앱이 `web/index.html`을 두지 않으면 모든 페이지의 `<title>`이 패키지 이름이고(`crates/serge-web-dev/src/bundle.rs:34`, `:146-152`), 하이드레이션 뒤에는 `app.title`(기본 `"serge"`)로 덮입니다(`crates/serge-web-dom/src/lib.rs:254`, `crates/serge-router/src/lib.rs:189`).
+  - `redirect_from: ["/old-path"]`(제안, 2026-12-14): 이 페이지로 301 리다이렉트할 옛 경로입니다. 여러 `Head`의 목록을 모두 씁니다. 문서 front matter의 `redirect_from`(M4)도 이 값으로 들어옵니다(`03-adapters-and-pipeline.md` §3.3).
+  - 지금 (2026-12-14): 구현했습니다. `Head`와 `Icon`(`Icon::new("/favicon.svg").media_type("image/svg+xml")`, `Icon::apple_touch(..)`)은 prelude에 있고, `icons`는 `Vec<Icon>`, `json_ld`는 직렬화한 JSON 문자열입니다(`crates/serge-core/src/head.rs`). `og_title`·`og_description`을 적지 않으면 `og:title`·`og:description`은 제목과 설명을 씁니다. `Head`는 자기 영역에서 만들어지므로 시그널을 읽는 값이 바뀌면 다시 보고합니다. 브라우저에서는 마운트된 `Head` 가운데 제목을 정한 마지막 것이 `document.title`이고, 그것이 없어지면 앞의 것, 아무것도 없으면 `app.title`입니다. 그래서 레이아웃의 `Head`가 시그널 때문에 다시 만들어지면 그 순간에는 화면의 제목을 덮습니다. 2026-12-08에는 모든 페이지의 `<title>`이 패키지 이름이었고 하이드레이션 뒤 `app.title`로 덮였습니다.
 
 ### 확정 문법 기준 예시 (컴포넌트 조립 · `ui!` · 인라인 서버 함수 · Shm Ring Buffer · Live Activity)
 
