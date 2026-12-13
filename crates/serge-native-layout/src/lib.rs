@@ -56,8 +56,11 @@ fn lp(l: Length) -> LengthPercentage {
     }
 }
 
-fn overflow(o: Overflow) -> taffy::Overflow {
+/// One axis's overflow. As in CSS, `Visible` next to a clipping axis
+/// becomes `auto` (here `Scroll`).
+fn overflow(o: Overflow, clips: bool) -> taffy::Overflow {
     match o {
+        Overflow::Visible if clips => taffy::Overflow::Scroll,
         Overflow::Visible => taffy::Overflow::Visible,
         Overflow::Hidden => taffy::Overflow::Hidden,
         // No scroll bar width is reserved, as with overlay scroll bars.
@@ -94,8 +97,8 @@ fn to_taffy(s: &Style) -> taffy::Style {
         },
         flex_basis: dim(s.basis),
         overflow: taffy::Point {
-            x: overflow(s.overflow_x),
-            y: overflow(s.overflow_y),
+            x: overflow(s.overflow_x, s.clips()),
+            y: overflow(s.overflow_y, s.clips()),
         },
         // Every widget is positioned, as on the web, so an absolute child is
         // placed against its parent.
