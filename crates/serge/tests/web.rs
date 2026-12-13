@@ -603,6 +603,61 @@ fn list_items_are_cloned_from_templates() {
     m.unmount();
 }
 
+trait Tone {
+    const COLOR: StyleColor;
+}
+struct Calm;
+impl Tone for Calm {
+    const COLOR: StyleColor = StyleColor::Theme(ThemeColor::Muted, 100);
+}
+struct Loud;
+impl Tone for Loud {
+    const COLOR: StyleColor = StyleColor::Theme(ThemeColor::Danger, 100);
+}
+
+fn toned<T: Tone>(label: &'static str) -> Element {
+    ui! { Text { color: T::COLOR, "{label}" } }
+}
+
+/// A generic parameter's `T::X` is a path `ui!` bakes, but it differs
+/// between instantiations of one place: each clone still gets its own.
+#[wasm_bindgen_test]
+fn generic_paths_differ_between_clones_of_one_template() {
+    let root = container();
+    let m = mount(&root, Scope::root(), || {
+        ui! {
+            Stack {
+                {toned::<Calm>("calm")}
+                {toned::<Loud>("loud")}
+                {toned::<Calm>("calm again")}
+            }
+        }
+    });
+    let styles: Vec<_> = (0..3)
+        .map(|i| {
+            root.query_selector_all(".serge-text")
+                .unwrap()
+                .item(i)
+                .unwrap()
+                .unchecked_into::<DomElement>()
+                .get_attribute("style")
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        styles,
+        [
+            "color: var(--serge-muted);",
+            "color: var(--serge-danger);",
+            "color: var(--serge-muted);"
+        ]
+    );
+    let s = m.stats();
+    assert_eq!((s.templates, s.cloned), (2, 4), "{s:?}");
+    m.unmount();
+    root.remove();
+}
+
 /// Values written as variables differ between widgets built at the same
 /// place, so they are applied to each clone, not baked into the template.
 #[wasm_bindgen_test]

@@ -691,7 +691,9 @@ fn prop_value(value: &TokenStream, span: Span) -> TokenStream {
     // point at the value, and lints treat the closure as macro output.
     let span = Span::call_site().located_at(span);
     match syn::parse2::<Expr>(rewritten.clone()) {
-        Ok(e) if is_literal(&e) => quote_spanned! {span=> ::serge::__private::Const(#rewritten) },
+        Ok(e) if is_literal(&e) || is_item_path(&e) => {
+            quote_spanned! {span=> ::serge::__private::Const(#rewritten) }
+        }
         Ok(e) if is_fixed(&e) => quote_spanned! {span=> ::serge::__private::Lit(#rewritten) },
         Ok(_) => quote_spanned! {span=> ::serge::__private::Dyn(move || #rewritten) },
         // Let rustc report the expression's own error at its span.
@@ -714,6 +716,25 @@ fn is_literal(e: &Expr) -> bool {
         Expr::Array(a) => a.elems.iter().all(is_literal),
         _ => false,
     }
+}
+
+/// A path of two or more segments (`ThemeColor::Muted`, `scale::TEXT_LG`,
+/// `theme::TINT`): an item such as an enum variant or a constant, never a
+/// local variable, so the same for every widget built at this place
+/// (`docs/01-dx-and-dsl.md` "여러 마디 경로"). `Self::X`, `<T as Tr>::X` and
+/// paths with generic arguments can differ between monomorphizations and
+/// stay per widget. A generic parameter's `T::X` cannot be told apart here:
+/// the web target compares each clone's baked values with its template's
+/// and applies the ones that differ.
+fn is_item_path(e: &Expr) -> bool {
+    let Expr::Path(p) = e else { return false };
+    p.qself.is_none()
+        && p.path.segments.len() >= 2
+        && p.path.segments.first().is_some_and(|s| s.ident != "Self")
+        && p.path
+            .segments
+            .iter()
+            .all(|s| matches!(s.arguments, syn::PathArguments::None))
 }
 
 fn is_fixed(e: &Expr) -> bool {

@@ -40,7 +40,7 @@ use serge_core::shape::{
 use serge_core::{
     Attr, AttrValue, Element, Handler, Kind, Node, PaintCtx, Part, Prop, Rect, Site, View, Widget,
 };
-use serge_style::{Palette, Theme, ThemeColor};
+use serge_style::{Palette, StyleProp, Theme, ThemeColor};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, HtmlElement, HtmlInputElement};
@@ -81,6 +81,8 @@ struct Ctx {
     doc: Document,
     /// Templates by place (`Site` address).
     templates: RefCell<HashMap<usize, web_sys::Element>>,
+    /// What each place's template holds (`Site` address), to check clones.
+    baked: RefCell<HashMap<usize, Rc<Baked>>>,
     prerendered: RefCell<VecDeque<web_sys::Element>>,
     /// Elements created and cloned (tests).
     counts: std::cell::Cell<(u32, u32)>,
@@ -251,6 +253,7 @@ fn mount_in(
     let cx = Rc::new(Ctx {
         doc: document(),
         templates: RefCell::default(),
+        baked: RefCell::default(),
         prerendered: RefCell::new(server),
         counts: std::cell::Cell::new((0, 0)),
     });
@@ -615,6 +618,20 @@ fn set_web(el: &web_sys::Element, class: &str, name: &str, v: &str) {
     }
 }
 
+/// The values a place's template was built with. Widgets built at a place
+/// have the same values there (source literals and item paths), except a
+/// generic parameter's `T::X`, which `ui!` cannot tell from an item path:
+/// a clone applies the values that differ from these.
+#[derive(Default)]
+struct Baked {
+    /// The style, when every style property is in the template.
+    style: Option<Vec<StyleProp>>,
+    /// Each attribute's value, when it is in the template.
+    attrs: Vec<Option<AttrValue>>,
+    /// Each `web::` attribute's value, when it is in the template.
+    web: Vec<Option<String>>,
+}
+
 /// Whether `child` is written directly inside the widget at `site` (so it
 /// is part of that place's template).
 fn inlined(child: &Widget, site: &Site) -> bool {
@@ -626,19 +643,29 @@ fn skeleton(cx: &Ctx, w: &Widget, site: &Site) -> web_sys::Element {
     let el = create(cx, w.kind);
     let (_, class) = w.kind.html();
     let parts = parts(w.kind, &el);
+    let mut baked = Baked::default();
     if w.style.iter().all(Prop::is_const) {
-        set_style(&el, &untrack(|| Widget::style_css(&w.style)));
+        let values: Vec<StyleProp> = w.style.iter().map(Prop::get).collect();
+        set_style(&el, &serge_style::props_css(&values));
+        baked.style = Some(values);
     }
     for (i, (a, p)) in w.attrs.iter().enumerate() {
-        if in_template(w.kind, &w.attrs, i) {
-            set_attr(&el, &parts, *a, &p.get());
+        let v = in_template(w.kind, &w.attrs, i).then(|| p.get());
+        if let Some(v) = &v {
+            set_attr(&el, &parts, *a, v);
         }
+        baked.attrs.push(v);
     }
     for (i, (name, p)) in w.web.iter().enumerate() {
-        if web_in_template(&w.web, i) {
-            set_web(&el, class, name, &p.get());
+        let v = web_in_template(&w.web, i).then(|| p.get());
+        if let Some(v) = &v {
+            set_web(&el, class, name, v);
         }
+        baked.web.push(v);
     }
+    cx.baked
+        .borrow_mut()
+        .insert(std::ptr::from_ref(site) as usize, Rc::new(baked));
     for c in &w.children {
         match c {
             Node::Widget(cw) if inlined(cw, site) => {
@@ -753,18 +780,41 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
             set_style(html, &Widget::style_css(&style));
         }
     };
+    // A clone has its template's values: it applies only those that
+    // differ (a generic parameter's `T::X`).
+    let baked = site.and_then(|s| {
+        cx.baked
+            .borrow()
+            .get(&(std::ptr::from_ref(s) as usize))
+            .cloned()
+    });
     for first in [true, false] {
-        if first && cloned {
+        let template = if first && cloned {
+            baked.as_deref()
+        } else {
+            None
+        };
+        if first && cloned && template.is_none() {
             continue;
         }
         if style_in_template == first {
-            apply_style(&html);
+            let same = template.and_then(|b| b.style.as_ref()).is_some_and(|v| {
+                v.len() == style.len() && v.iter().zip(style.iter()).all(|(a, p)| *a == p.get())
+            });
+            if !same {
+                apply_style(&html);
+            }
         }
         for (i, slot) in attrs.iter_mut().enumerate() {
             if attr_first[i] != first {
                 continue;
             }
             let Some((a, p)) = slot.take() else { continue };
+            if let Some(b) = template
+                && b.attrs.get(i).and_then(Option::as_ref) == Some(&p.get())
+            {
+                continue;
+            }
             if a == Attr::Text
                 && let (Some(target), Prop::Dynamic(read)) = (text_target, &p)
             {
@@ -794,6 +844,11 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
             let Some((name, p)) = slot.take() else {
                 continue;
             };
+            if let Some(b) = template
+                && b.web.get(i).and_then(Option::as_ref) == Some(&p.get())
+            {
+                continue;
+            }
             let set = {
                 let el = el.clone();
                 move |v: String| set_web(&el, class, name, &v)

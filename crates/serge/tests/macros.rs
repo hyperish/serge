@@ -90,3 +90,40 @@ fn contract_examples_expand() {
     });
     owner.dispose();
 }
+
+/// A tint as an item, written as a path.
+const TINT: StyleColor = ThemeColor::Primary.with_alpha(0.1);
+
+/// Whether each style property of the widget `e` is a template constant.
+fn baked(e: Element) -> Vec<bool> {
+    match e.0 {
+        serge_core::Node::Widget(w) => w.style.iter().map(|p| p.is_const()).collect(),
+        other => panic!("not a widget: {other:?}"),
+    }
+}
+
+struct Tones;
+impl Tones {
+    const DANGER: ThemeColor = ThemeColor::Danger;
+    fn text() -> Element {
+        ui! { Text { color: Self::DANGER, "self" } }
+    }
+}
+
+/// Item paths of two or more segments are the same for every widget built
+/// at a place, so the web bakes them into the template like literals
+/// (`docs/01-dx-and-dsl.md` "여러 마디 경로"); a one-segment path, a call
+/// and `Self::X` stay per widget.
+#[test]
+fn item_paths_are_template_constants() {
+    let local = ThemeColor::Muted;
+    assert_eq!(
+        baked(ui! { Text { color: ThemeColor::Muted, padding: scale::SPACE_2, background: self::TINT, align: Align::Center, "items" } }),
+        [true, true, true, true]
+    );
+    assert_eq!(
+        baked(ui! { Text { color: local, background: TINT, border_color: ThemeColor::Border.with_alpha(0.5), "per widget" } }),
+        [false, false, false]
+    );
+    assert_eq!(baked(Tones::text()), [false]);
+}
