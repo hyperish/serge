@@ -302,6 +302,61 @@ impl serge_router::History for BrowserHistory {
         // `popstate` reports the new address.
         None
     }
+    fn destination(&self, target: &str) -> serge_router::Destination {
+        page_destination(target)
+    }
+    fn load(&self, address: &str) -> bool {
+        web_sys::window()
+            .expect("window")
+            .location()
+            .assign(address)
+            .is_ok()
+    }
+    fn open_outside(&self, target: &str) {
+        // Only what a `Link` may point at: never `javascript:` and the like.
+        if let Some(href) = serge_core::link_href(target) {
+            let _ = web_sys::window().expect("window").location().assign(&href);
+        }
+    }
+}
+
+/// Where `target` leads from this page: its path and query when the URL it
+/// resolves to has the page's origin and no fragment, else outside (the
+/// browser handles fragments; the router does not read them).
+fn page_destination(target: &str) -> serge_router::Destination {
+    use serge_router::Destination;
+    let Some(href) = serge_core::link_href(target).filter(|h| !h.contains('#')) else {
+        return Destination::Outside;
+    };
+    let location = web_sys::window().expect("window").location();
+    let (Ok(base), Ok(origin)) = (location.href(), location.origin()) else {
+        return Destination::Outside;
+    };
+    match web_sys::Url::new_with_base(&href, &base) {
+        Ok(url) if url.origin() == origin => {
+            Destination::App(format!("{}{}", url.pathname(), url.search()))
+        }
+        _ => Destination::Outside,
+    }
+}
+
+/// Whether a click on a link goes to the router (`docs/03-adapters-and-pipeline.md`
+/// §1.1, 링크 활성화): a primary-button click without Ctrl, Meta, Shift or
+/// Alt (Alt-click downloads), on a link without `target` or `download`,
+/// whose `href` has no fragment and resolves to an address of this origin
+/// that the client router draws. Returns that address.
+fn routed_click(e: &web_sys::Event, link: &web_sys::Element) -> Option<String> {
+    let plain = e.dyn_ref::<web_sys::MouseEvent>().is_none_or(|m| {
+        !(m.ctrl_key() || m.meta_key() || m.shift_key() || m.alt_key() || m.button() != 0)
+    });
+    if !plain || link.has_attribute("target") || link.has_attribute("download") {
+        return None;
+    }
+    let href = link.get_attribute("href")?;
+    match page_destination(&href) {
+        serge_router::Destination::App(address) if serge_core::draws(&address) => Some(address),
+        _ => None,
+    }
 }
 
 fn insert(parent: &web_sys::Node, node: &web_sys::Node, before: Option<&web_sys::Node>) {
@@ -813,12 +868,12 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
         let el2 = el.clone();
         let v = view.clone();
         listen(&target, "click", move |e| {
-            let plain = e.dyn_ref::<web_sys::MouseEvent>().is_none_or(|m| {
-                !(m.ctrl_key() || m.meta_key() || m.shift_key() || m.button() != 0)
-            });
-            if plain && let Some(href) = el2.get_attribute("href") {
+            // Every other click is the browser's: other origins, `mailto:`,
+            // `#anchor`, modified clicks, and addresses the client does
+            // not draw (a `static` page, the server's 404).
+            if let Some(address) = routed_click(&e, &el2) {
                 e.prevent_default();
-                v.run(|| serge_core::navigate(&href));
+                v.run(|| serge_core::navigate(&address));
             }
         });
     }

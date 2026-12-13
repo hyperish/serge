@@ -66,7 +66,7 @@ wasm-bindgen-test.workspace = true
 web-sys = { workspace = true, features = [
     "CanvasRenderingContext2d", "Document", "Element", "Event", "EventInit", "HtmlCanvasElement",
     "HtmlElement", "HtmlInputElement", "ImageData", "KeyboardEvent", "KeyboardEventInit",
-    "Location", "NodeList", "Window",
+    "Location", "MouseEvent", "MouseEventInit", "NodeList", "Window",
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

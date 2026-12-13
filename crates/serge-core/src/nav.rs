@@ -5,9 +5,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 type Navigator = Rc<dyn Fn(&str)>;
+type RouteCheck = Rc<dyn Fn(&str) -> bool>;
+type Opener = Rc<dyn Fn(&str)>;
 
 thread_local! {
     static NAVIGATOR: RefCell<Option<Navigator>> = const { RefCell::new(None) };
+    static ROUTE_CHECK: RefCell<Option<RouteCheck>> = const { RefCell::new(None) };
+    static OPENER: RefCell<Option<Opener>> = const { RefCell::new(None) };
 }
 
 /// Installs the router's navigation function (the router does this when the
@@ -22,6 +26,60 @@ pub fn navigate(path: &str) {
     let f = NAVIGATOR.with(|n| n.borrow().clone());
     if let Some(f) = f {
         f(path);
+    }
+}
+
+/// Installs the router's answer to [`draws`] (the router does this when the
+/// app starts).
+pub fn set_route_check(f: Rc<dyn Fn(&str) -> bool>) {
+    ROUTE_CHECK.with(|c| *c.borrow_mut() = Some(f));
+}
+
+/// Whether the app's router draws `address` (`/projects/7?tab=a`) in this
+/// client: a route of the client matches it (`docs/03-adapters-and-pipeline.md`
+/// §1.1, 링크 활성화). `false` without a router. The web target routes a
+/// link click only to such an address and leaves every other click to the
+/// browser.
+pub fn draws(address: &str) -> bool {
+    let f = ROUTE_CHECK.with(|c| c.borrow().clone());
+    f.is_some_and(|f| f(address))
+}
+
+/// Installs what [`open_url`] calls: the OS's browser on native targets
+/// (the desktop platform installs it), a recorder in headless tests.
+pub fn set_url_opener(f: Rc<dyn Fn(&str)>) {
+    OPENER.with(|o| *o.borrow_mut() = Some(f));
+}
+
+/// Opens an `http` or `https` URL outside the app, with what
+/// [`set_url_opener`] installed. Without an opener, or for any other value,
+/// it does nothing.
+pub fn open_url(url: &str) {
+    if !is_web_url(url) {
+        return;
+    }
+    let f = OPENER.with(|o| o.borrow().clone());
+    if let Some(f) = f {
+        f(url.trim_matches(|c: char| c <= ' '));
+    }
+}
+
+/// Whether the browser would read the scheme `http` or `https` from `to`
+/// (cleaned as [`link_href`] cleans it): an address outside the app that a
+/// native target opens in the OS's browser.
+pub fn is_web_url(to: &str) -> bool {
+    link_href(to)
+        .and_then(|h| url_scheme(&h))
+        .is_some_and(|s| s == "http" || s == "https")
+}
+
+/// Whether `to` names no address of the app: it has a scheme (`https:`,
+/// `mailto:`, `javascript:`) or is only a fragment (`#top`). Values like
+/// `notes/1`, `/projects/7` and `?tab=a` are app addresses.
+pub fn leaves_app(to: &str) -> bool {
+    match link_href(to) {
+        Some(h) => h.starts_with('#') || url_scheme(&h).is_some(),
+        None => true,
     }
 }
 
@@ -69,7 +127,29 @@ fn url_scheme(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::link_href;
+    use super::{is_web_url, leaves_app, link_href};
+
+    #[test]
+    fn web_urls_and_app_addresses() {
+        for to in ["https://example.com/", " HTTP://x/\t", "ht\ttps://x"] {
+            assert!(is_web_url(to), "{to:?}");
+            assert!(leaves_app(to), "{to:?}");
+        }
+        for to in [
+            "mailto:a@example.com",
+            "tel:1",
+            "javascript:x",
+            "#top",
+            "a:b",
+        ] {
+            assert!(!is_web_url(to), "{to:?}");
+            assert!(leaves_app(to), "{to:?}");
+        }
+        for to in ["/projects/7", "notes/1", "?tab=a", "./a:b", ""] {
+            assert!(!is_web_url(to), "{to:?}");
+            assert!(!leaves_app(to), "{to:?}");
+        }
+    }
 
     #[test]
     fn relative_and_web_targets_are_kept() {

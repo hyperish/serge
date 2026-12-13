@@ -323,6 +323,139 @@ async fn links_and_history_drive_the_router() {
 }
 
 #[component]
+pub fn Activation() -> Element {
+    ui! {
+        Stack {
+            Text { "Links" }
+            Link { to: "/projects/8", "Routed" }
+            Link { to: "projects/9", "Relative" }
+            Link { to: "https://example.com/x", "Other origin" }
+            Link { to: "mailto:a@example.com", "Mail" }
+            Link { to: "#section", "Anchor" }
+            Link { to: "/projects/7#files", "Path with fragment" }
+            Link { to: "/not-drawn", "Not drawn" }
+            Link { to: "/projects/10", "Targeted" }
+            Link { to: "/projects/11", "Downloaded" }
+        }
+    }
+}
+
+/// Records whether the app prevented each click that bubbles to `root`,
+/// then prevents it, so a click the app leaves to the browser does not
+/// navigate the test page away.
+fn record_clicks(root: &DomElement) -> std::rc::Rc<std::cell::RefCell<Vec<bool>>> {
+    use wasm_bindgen::closure::Closure;
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let f = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
+        log.borrow_mut().push(e.default_prevented());
+        e.prevent_default();
+    });
+    root.add_event_listener_with_callback("click", f.as_ref().unchecked_ref())
+        .unwrap();
+    f.forget();
+    seen
+}
+
+fn click_with(el: &HtmlElement, init: &web_sys::MouseEventInit) {
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let e = web_sys::MouseEvent::new_with_mouse_event_init_dict("click", init).unwrap();
+    el.dispatch_event(&e).unwrap();
+}
+
+/// Link activation (`docs/03-adapters-and-pipeline.md` §1.1): only a plain
+/// primary click on a same-origin address the client router draws goes to
+/// the router; the browser keeps every other click.
+#[wasm_bindgen_test]
+fn only_plain_clicks_on_drawn_same_origin_paths_go_to_the_router() {
+    let app = SergeApp::new()
+        .feature(
+            feature()
+                .route("/", Activation)
+                .route("/projects/{id}", ProjectScreen),
+        )
+        .start_path("/")
+        .assemble()
+        .unwrap();
+    let c = container();
+    let prevented = record_clicks(&c);
+    let _m = mount(&c, app.scope.clone(), move || app.element());
+    let link = |text| find(&c, ".serge-link", text);
+    let last = || {
+        *prevented
+            .borrow()
+            .last()
+            .expect("a click reached the container")
+    };
+
+    // Left to the browser: not prevented, the screen stays.
+    for text in [
+        "Other origin",
+        "Mail",
+        "Anchor",
+        "Path with fragment",
+        "Not drawn",
+    ] {
+        link(text).click();
+        assert!(!last(), "{text} was routed");
+        assert_eq!(texts(&c, ".serge-text"), ["Links"], "{text}");
+    }
+    link("Targeted").set_attribute("target", "_blank").unwrap();
+    link("Targeted").click();
+    assert!(!last(), "a link with a target was routed");
+    link("Downloaded").set_attribute("download", "").unwrap();
+    link("Downloaded").click();
+    assert!(!last(), "a link with download was routed");
+    for (name, init) in [
+        ("alt", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_alt_key(true);
+            i
+        }),
+        ("ctrl", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_ctrl_key(true);
+            i
+        }),
+        ("meta", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_meta_key(true);
+            i
+        }),
+        ("shift", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_shift_key(true);
+            i
+        }),
+        ("middle button", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_button(1);
+            i
+        }),
+    ] {
+        click_with(&link("Routed"), &init);
+        assert!(!last(), "a {name} click was routed");
+        assert_eq!(texts(&c, ".serge-text"), ["Links"], "{name}");
+    }
+
+    // Routed: prevented, and the router draws the screen. A relative `to`
+    // resolves against the page's address, as the browser would.
+    click_with(&link("Routed"), &web_sys::MouseEventInit::new());
+    assert!(last(), "a plain click on a drawn path was not routed");
+    assert_eq!(texts(&c, ".serge-text"), ["Project 8"]);
+    find(&c, ".serge-button", "Back").click();
+    assert_eq!(texts(&c, ".serge-text"), ["Links"]);
+    // The test runner serves its page at `/`, so `projects/9` is
+    // `/projects/9` there.
+    let page = web_sys::window().unwrap().location().pathname().unwrap();
+    assert_eq!(page, "/");
+    link("Relative").click();
+    assert!(last(), "a relative path was not routed");
+    assert_eq!(texts(&c, ".serge-text"), ["Project 9"]);
+}
+
+#[component]
 pub fn LinkTargets() -> Element {
     let to = signal(String::from("notes/1"));
     ui! {

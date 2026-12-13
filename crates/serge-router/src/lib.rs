@@ -422,6 +422,17 @@ impl Pattern {
     }
 }
 
+/// Where a navigation target (a `Link`'s `to`, a [`navigate`] argument)
+/// leads, as the target reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Destination {
+    /// An address of this app: a path and query (`/projects/7?tab=a`).
+    App(String),
+    /// Outside the app: another origin, a scheme such as `mailto:`, an
+    /// address with a fragment.
+    Outside,
+}
+
 /// Where navigation is recorded: the browser history on the web, a stack on
 /// native targets.
 pub trait History {
@@ -433,6 +444,33 @@ pub trait History {
     fn replace(&self, path: &str);
     /// Goes back one entry; returns the new address, if any.
     fn back(&self) -> Option<String>;
+
+    /// Where `target` leads. The default, for native targets: a value with a
+    /// scheme (`https:`, `mailto:`) or only a fragment (`#top`) is outside,
+    /// anything else (`/projects/7`, `notes/1`) an app address.
+    fn destination(&self, target: &str) -> Destination {
+        if serge_core::leaves_app(target) {
+            Destination::Outside
+        } else {
+            Destination::App(serge_core::link_href(target).unwrap_or_default())
+        }
+    }
+
+    /// Opens an app address that this client does not draw; returns whether
+    /// it left the app for it. The web loads it as a new document (a
+    /// `static` page, or the server's 404); the default, for native
+    /// targets, stays, and the router draws its not-found screen.
+    fn load(&self, address: &str) -> bool {
+        let _ = address;
+        false
+    }
+
+    /// Opens a target outside the app. The default, for native targets:
+    /// `http` and `https` URLs in the OS's browser
+    /// ([`serge_core::open_url`]); other schemes do nothing.
+    fn open_outside(&self, target: &str) {
+        serge_core::open_url(target);
+    }
 }
 
 /// The default history of native targets.
@@ -498,12 +536,50 @@ impl Router {
         self.location().get()
     }
 
-    /// Opens `path` as a new history entry.
-    pub fn navigate(&self, path: &str) {
-        if let Some(h) = self.history.borrow().clone() {
-            h.push(path);
+    /// Opens `target` (`docs/03-adapters-and-pipeline.md` §1.1, 링크
+    /// 활성화): an app address this client draws as a new history entry;
+    /// one it does not draw as the target loads it (a new document on the
+    /// web); anything outside the app as the target opens it (the browser
+    /// on the web, the OS's browser for `http`/`https` on native).
+    pub fn navigate(&self, target: &str) {
+        let Some(h) = self.history.borrow().clone() else {
+            self.location().set(target.to_owned());
+            return;
+        };
+        match h.destination(target) {
+            Destination::App(address) => {
+                if !self.draws(&address) && h.load(&address) {
+                    return;
+                }
+                h.push(&address);
+                self.location().set(address);
+            }
+            Destination::Outside => h.open_outside(target),
         }
-        self.location().set(path.to_owned());
+    }
+
+    /// Whether this client draws `address` (`/projects/7?tab=a`): a route
+    /// of the client matches its path, or the app's `.root(..)` screen
+    /// stands for it. The not-found screen does not count.
+    pub fn draws(&self, address: &str) -> bool {
+        let path = address.split_once('?').map_or(address, |p| p.0);
+        !matches!(self.resolve(path), Resolved::NotFound)
+    }
+
+    /// What draws `path`: the first route that matches it (with its
+    /// parameters), the root screen, or nothing.
+    fn resolve(&self, path: &str) -> Resolved<'_> {
+        if let Some(found) = self
+            .routes
+            .iter()
+            .find_map(|r| r.pattern.matches(path).map(|p| (r, p)))
+        {
+            return Resolved::Route(found.0, found.1);
+        }
+        match &self.root {
+            Some(root) if path == "/" || self.routes.is_empty() => Resolved::Root(root),
+            _ => Resolved::NotFound,
+        }
     }
 
     /// Replaces the current entry with `path`.
@@ -530,41 +606,34 @@ impl Router {
     fn screen(self: &Rc<Self>, address: &str) -> Element {
         let (path, query) = address.split_once('?').unwrap_or((address, ""));
         let owner = (*self.owner.borrow()).expect("mounted");
-        let found = self
-            .routes
-            .iter()
-            .find_map(|r| r.pattern.matches(path).map(|p| (r, p)));
-        let (render, scope, params): (Render, Scope, Vec<(String, String)>) = match found {
-            Some((r, params)) => {
-                for g in &r.guards {
-                    match g {
-                        Guard::RequireAuth { redirect } => {
-                            let signed_in = self
-                                .app_scope
-                                .get::<AuthState>()
-                                .is_some_and(|a| a.is_signed_in());
-                            if !signed_in && path != redirect {
-                                let me = self.clone();
-                                let to = redirect.clone();
-                                // Redirect after this evaluation finishes.
-                                serge_core::spawn(async move { me.replace(&to) });
-                                return Element::empty();
+        let (render, scope, params): (Render, Scope, Vec<(String, String)>) =
+            match self.resolve(path) {
+                Resolved::Route(r, params) => {
+                    for g in &r.guards {
+                        match g {
+                            Guard::RequireAuth { redirect } => {
+                                let signed_in = self
+                                    .app_scope
+                                    .get::<AuthState>()
+                                    .is_some_and(|a| a.is_signed_in());
+                                if !signed_in && path != redirect {
+                                    let me = self.clone();
+                                    let to = redirect.clone();
+                                    // Redirect after this evaluation finishes.
+                                    serge_core::spawn(async move { me.replace(&to) });
+                                    return Element::empty();
+                                }
                             }
                         }
                     }
+                    (r.render.clone(), r.feature.scope(owner), params)
                 }
-                (r.render.clone(), r.feature.scope(owner), params)
-            }
-            None => match &self.root {
-                Some(root) if path == "/" || self.routes.is_empty() => {
-                    (root.clone(), self.app_scope.clone(), Vec::new())
-                }
-                _ => {
+                Resolved::Root(root) => (root.clone(), self.app_scope.clone(), Vec::new()),
+                Resolved::NotFound => {
                     let msg = format!("No screen for {path}");
                     return message(msg);
                 }
-            },
-        };
+            };
         let screen_scope = scope.child();
         screen_scope.provide(RouteParams {
             path: params,
@@ -578,6 +647,12 @@ impl Router {
             }),
         )
     }
+}
+
+enum Resolved<'a> {
+    Route(&'a FlatRoute, Vec<(String, String)>),
+    Root(&'a Render),
+    NotFound,
 }
 
 fn message(text: String) -> Element {
@@ -646,6 +721,8 @@ impl Assembled {
         *r.location.borrow_mut() = Some(signal(start));
         let nav = r.clone();
         serge_core::set_navigator(Rc::new(move |p| nav.navigate(p)));
+        let check = r.clone();
+        serge_core::set_route_check(Rc::new(move |a| check.draws(a)));
         BACK.with(|b| {
             let r2 = r.clone();
             *b.borrow_mut() = Some(Rc::new(move || r2.back()));
