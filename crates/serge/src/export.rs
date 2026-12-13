@@ -77,6 +77,8 @@ fn v2(app: Assembled, request: &Path, output: &Path) -> Result<(), String> {
         not_found: app.not_found_delivery().unwrap_or(Delivery::Static),
         pages,
         assets,
+        // The pages above are drawn in the light theme.
+        stylesheet: Some(serge_core::css::stylesheet(&Theme::LIGHT)),
     };
     let json = serde_json::to_vec(&result).map_err(|e| e.to_string())?;
     std::fs::write(output, json).map_err(|e| format!("{}: {e}", output.display()))

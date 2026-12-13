@@ -245,6 +245,7 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 - 라우트는 `serge_router::Delivery`(`Static`·`Hydrate`·`Csr`)와 나열 함수를 가집니다(`crates/serge-router/src/lib.rs`의 `UiFeature::static_route`·`hydrate_route`·`paths`). wasm 빌드에서는 `static_route`·`static_not_found`가 컴포넌트를 버리고 `paths`가 나열 함수를 버립니다.
 - 규칙(나열 없는 파라미터 패턴, 가드, `static`+`ssr`, 같은 패턴의 `ssr`+`ssg`, 패턴에 맞지 않거나 앞 라우트가 가로채거나 두 번 나열한 경로, Cargo `ssg`가 `csr` 라우트를 `hydrate`로 바꿈)은 앱 쪽 export가 한곳에서 검사합니다(`crates/serge-web-ssr/src/export.rs`의 `plan`).
 - 빌더는 나열한 경로마다 번들 v1의 `ssg` 라우트를 쓰고, 패턴의 `csr` 폴백은 내지 않습니다. `static` 페이지에서는 모듈 스크립트를 모두 빼고 `data-serge-prerendered` 표시도 두지 않으며, `hydrate` 페이지는 지금처럼 모듈 스크립트와 그 표시를 둡니다(`crates/serge-web-dev/src/production.rs`의 `routes`, `pages.rs`). `serge-listed` 블록도 `pages.rs`가 쓰고, wasm은 `serge_web_dom::run`에서 읽습니다(`crates/serge-web-dom/src/lib.rs`의 `apply_listed_paths`).
+- 기본 CSS(테마 변수와 위젯 클래스 규칙)는 지금 wasm이 마운트 때 주입하므로(§1.1 "지금 코드"), wasm을 싣지 않는 `static` 페이지는 같은 글을 `<head>`의 `<style id="serge-style">`로 함께 받습니다. 글은 앱 자신의 serge가 export v2 결과의 `stylesheet`로 주고(§3.3, 페이지를 그린 라이트 테마), 런타임과 같은 함수(`serge_core::css::stylesheet`)에서 나옵니다. `hydrate` 페이지는 지금처럼 런타임의 주입을 받아 OS 테마를 따릅니다. M2의 해시된 `serge.css`(§1.1)가 들어오면 그 링크가 이 `<style>`을 대신하고, `stylesheet`는 그 글을 나르는 자리가 됩니다(임시, 2026-12-14).
 - 사이트 fixture(`apps/serge-site`)가 이 모양이고, `apps/serge-cli/tests/site.rs`는 그 빌드에서 `static` 페이지에 모듈 스크립트가 없고 `static` 문서만 그리는 문구가 `app_bg.wasm`에 없는지(`hydrate` 페이지의 문구는 있는지) 봅니다.
 - 41dea66까지는 SSG 경로가 Cargo 목록뿐이었고, 나열한 패턴도 CSR로 함께 나갔으며, 모든 SSG 페이지가 모듈 스크립트를 실었습니다.
 

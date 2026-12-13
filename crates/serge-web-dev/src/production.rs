@@ -327,7 +327,13 @@ fn routes(
                         .find(|p| p.path.as_deref() == Some(path))
                         .ok_or_else(|| failed(format!("the app exported no page for {path}")))?;
                     let file = format!("pages/{id}/{}.html", out.len());
-                    let html = pages::document(shell, page, route.delivery, listed.as_deref())?;
+                    let html = pages::document(
+                        shell,
+                        page,
+                        route.delivery,
+                        listed.as_deref(),
+                        result.stylesheet.as_deref(),
+                    )?;
                     fs::write(stage.join(&file), html).map_err(failed)?;
                     out.push(SergeRoute::Ssg {
                         pattern: path.clone(),

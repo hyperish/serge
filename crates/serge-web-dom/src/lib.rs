@@ -39,32 +39,6 @@ use web_sys::{Document, HtmlElement, HtmlInputElement};
 
 pub use exec::WebExecutor;
 
-const BASE_CSS: &str = r#"
-html, body { margin: 0; padding: 0; }
-body {
-  background: var(--serge-background); color: var(--serge-text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
-  font-size: 16px; line-height: 1.25; -webkit-font-smoothing: antialiased;
-}
-#serge-root { display: flex; flex-direction: column; min-height: 100vh; box-sizing: border-box; }
-.serge-text, .serge-button, .serge-link, .serge-checkbox span { white-space: pre-wrap; }
-.serge-button { cursor: pointer; font: inherit; line-height: 1.25; }
-.serge-button:hover { filter: brightness(1.08); }
-.serge-button:active { filter: brightness(0.92); }
-.serge-button:disabled { opacity: 0.5; cursor: default; filter: none; }
-.serge-input { font: inherit; outline: none; }
-.serge-input:focus { border-color: var(--serge-primary) !important; box-shadow: 0 0 0 1px var(--serge-primary); }
-.serge-input::placeholder { color: var(--serge-muted); }
-.serge-slider { accent-color: var(--serge-primary); margin: 0; cursor: pointer; }
-.serge-checkbox { cursor: pointer; user-select: none; }
-.serge-checkbox input { accent-color: var(--serge-primary); width: 18px; height: 18px; margin: 0; cursor: pointer; }
-.serge-link { cursor: pointer; text-decoration: none; }
-.serge-link:hover { text-decoration: underline; }
-.serge-progress > div { height: 100%; border-radius: inherit; background: var(--serge-primary); }
-.serge-canvas { position: relative; min-width: 0; }
-.serge-canvas > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-"#;
-
 fn document() -> Document {
     web_sys::window()
         .and_then(|w| w.document())
@@ -81,21 +55,14 @@ pub fn preferred_theme() -> Theme {
 
 /// Adds the base stylesheet and theme variables once.
 fn install_styles(theme: &Theme) {
+    use serge_core::css::{STYLESHEET_ID, stylesheet};
     let doc = document();
-    if doc.get_element_by_id("serge-style").is_some() {
+    if doc.get_element_by_id(STYLESHEET_ID).is_some() {
         return;
     }
     let style = doc.create_element("style").expect("style");
-    style.set_id("serge-style");
-    style.set_text_content(Some(&format!(
-        ":root {{ {} color-scheme: {}; }}\n{BASE_CSS}",
-        theme.css_variables(),
-        if theme.background.r < 128 {
-            "dark"
-        } else {
-            "light"
-        }
-    )));
+    style.set_id(STYLESHEET_ID);
+    style.set_text_content(Some(&stylesheet(theme)));
     if let Some(head) = doc.head() {
         let _ = head.append_child(&style);
     }

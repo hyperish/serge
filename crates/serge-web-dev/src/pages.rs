@@ -24,6 +24,7 @@ pub(crate) fn document(
     page: &ExportPage,
     delivery: Delivery,
     listed: Option<&str>,
+    stylesheet: Option<&str>,
 ) -> Result<String, Error> {
     let mut html = set_title(shell, &page.title);
     if !page.head.is_empty() {
@@ -31,6 +32,17 @@ pub(crate) fn document(
     }
     if delivery == Delivery::Static {
         html = strip_module_scripts(&html);
+        // No wasm injects the base stylesheet into a static page, so it
+        // comes with the page. A hydrated page keeps the runtime's, which
+        // follows the OS theme.
+        if let Some(css) = stylesheet {
+            if css.contains("</") {
+                return Err(Error::new(
+                    "building production bundle: the app's stylesheet cannot sit in a <style> element",
+                ));
+            }
+            html = insert_head(&html, &format!("<style id=\"serge-style\">{css}</style>"));
+        }
         fill_root(&html, &page.html, false)
     } else {
         if let Some(listed) = listed {
@@ -157,7 +169,14 @@ mod tests {
     #[test]
     fn static_pages_have_no_module_script_and_hydrate_pages_keep_it() {
         let p = page("A <b> & c", "<p>hi</p>");
-        let s = document(SHELL, &p, Delivery::Static, Some("<listed>")).unwrap();
+        let s = document(
+            SHELL,
+            &p,
+            Delivery::Static,
+            Some("<listed>"),
+            Some(":root {}"),
+        )
+        .unwrap();
         assert!(!s.contains("type=\"module\""), "{s}");
         assert!(
             !s.contains("<listed>") && !s.contains("data-serge-prerendered"),
@@ -172,12 +191,25 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("<div id=\"serge-root\"><p>hi</p></div>"), "{s}");
-        let h = document(SHELL, &p, Delivery::Hydrate, Some("<listed>")).unwrap();
+        assert!(
+            s.contains("<style id=\"serge-style\">:root {}</style>"),
+            "{s}"
+        );
+        assert!(document(SHELL, &p, Delivery::Static, None, Some("</style>")).is_err());
+        let h = document(
+            SHELL,
+            &p,
+            Delivery::Hydrate,
+            Some("<listed>"),
+            Some(":root {}"),
+        )
+        .unwrap();
         assert!(
             h.contains("serge-bootstrap-0.mjs") && h.contains("<listed></head>"),
             "{h}"
         );
         assert!(h.contains("data-serge-prerendered><p>hi</p>"), "{h}");
+        assert!(!h.contains("serge-style"), "{h}");
     }
 
     #[test]

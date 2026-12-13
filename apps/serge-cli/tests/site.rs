@@ -111,12 +111,18 @@ fn static_pages_load_no_wasm_and_their_code_stays_out_of_it() {
         let html = page(path);
         assert!(!html.contains("type=\"module\""), "{path}: {html}");
         assert!(!html.contains("data-serge-prerendered"), "{path}: {html}");
+        // The base stylesheet the runtime would inject comes with the page.
+        assert!(
+            html.contains("<style id=\"serge-style\">:root {") && html.contains(".serge-link"),
+            "{path}: {html}"
+        );
     }
     assert!(page("/docs/install").contains(STATIC_ONLY));
     assert!(page("/docs/routing").contains("How routes work"));
     let search = page("/search");
     assert!(search.contains("type=\"module\""), "{search}");
     assert!(search.contains("data-serge-prerendered") && search.contains("Search the site"));
+    assert!(!search.contains("serge-style"), "{search}");
     // An unlisted document is not a page of the site.
     assert!(
         !checked

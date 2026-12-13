@@ -73,6 +73,11 @@ pub struct ExportResult {
     /// Files the exporter wrote to the request's `assets_dir`.
     #[serde(default)]
     pub assets: Vec<ExportAsset>,
+    /// The stylesheet a `static` page carries in its `<head>`, since no
+    /// wasm injects it there: the app's own serge's, for the theme its
+    /// pages were drawn in (`serge_core::css`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stylesheet: Option<String>,
 }
 
 /// A route as delivered.
@@ -423,6 +428,7 @@ mod tests {
                 ..Default::default()
             }],
             assets: vec![],
+            stylesheet: Some(":root {}".into()),
         };
         let json = serde_json::to_string(&r).unwrap();
         assert!(json.contains("\"notFound\":\"static\"") && json.contains("\"redirectFrom\""));
