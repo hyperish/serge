@@ -11,6 +11,13 @@ pub use manifest::{
 pub use render::{escape_html, render_element};
 pub use serge_router::Pattern;
 
+/// The `Content-Security-Policy` of a serge page: its own scripts, wasm and
+/// styles (inline `style` attributes stay), images from itself and `data:`,
+/// no plugins, frames or `<base>`. orbic's `SergeHost` and the static
+/// export's `_headers` send the same value (`docs/03-adapters-and-pipeline.md`
+/// §3.6).
+pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
 use bytes::Bytes;
 use futures_core::Stream;
 use hyve::{HyveResult, RequestId, Scope};
