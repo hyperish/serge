@@ -456,6 +456,37 @@ fn only_plain_clicks_on_drawn_same_origin_paths_go_to_the_router() {
 }
 
 #[component]
+pub fn Missing() -> Element {
+    ui! {
+        Stack {
+            Text { "Nothing here" }
+            Link { to: "/", "Start" }
+        }
+    }
+}
+
+/// The client router draws the app's not-found screen for an address no
+/// route matches (`docs/03-adapters-and-pipeline.md` §3.5), so a server's
+/// 404 page keeps its content after the app mounts; links out of it are
+/// routed as usual.
+#[wasm_bindgen_test]
+fn unknown_addresses_draw_the_not_found_screen() {
+    let app = SergeApp::new()
+        .feature(feature().route("/", Home))
+        .not_found(Missing)
+        .start_path("/nope/at/all")
+        .assemble()
+        .unwrap();
+    let c = container();
+    let prevented = record_clicks(&c);
+    let _m = mount(&c, app.scope.clone(), move || app.element());
+    assert_eq!(texts(&c, ".serge-text"), ["Nothing here"]);
+    find(&c, ".serge-link", "Start").click();
+    assert_eq!(prevented.borrow().as_slice(), [true]);
+    assert_eq!(texts(&c, ".serge-text"), ["Home"]);
+}
+
+#[component]
 pub fn LinkTargets() -> Element {
     let to = signal(String::from("notes/1"));
     ui! {

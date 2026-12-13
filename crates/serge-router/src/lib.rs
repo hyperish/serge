@@ -155,6 +155,7 @@ pub struct SergeApp {
     scope: Scope,
     features: Vec<UiFeature>,
     root: Option<Render>,
+    not_found: Option<Render>,
     layout: Option<Layout>,
     start: String,
     title: String,
@@ -184,6 +185,7 @@ impl SergeApp {
             scope: Scope::root(),
             features: Vec::new(),
             root: None,
+            not_found: None,
             layout: None,
             start: "/".into(),
             title: "serge".into(),
@@ -222,6 +224,17 @@ impl SergeApp {
     pub fn root<M>(mut self, component: impl RouteComponent<M>) -> Self {
         let c = Rc::new(component);
         self.root = Some(Rc::new(move || c.render()));
+        self
+    }
+
+    /// The screen for an address no route matches
+    /// (`docs/03-adapters-and-pipeline.md` §3.5): the client router draws it
+    /// for such an address, and server rendering and export render it with
+    /// status 404 (a static export's `404.html`). Without one, serge's own
+    /// "Page not found" screen stands in.
+    pub fn not_found<M>(mut self, component: impl RouteComponent<M>) -> Self {
+        let c = Rc::new(component);
+        self.not_found = Some(Rc::new(move || c.render()));
         self
     }
 
@@ -308,6 +321,7 @@ impl SergeApp {
             start: self.start,
             routes: flat,
             root: self.root,
+            not_found: self.not_found,
             app_scope: self.scope.clone(),
             owner: RefCell::new(None),
             history: RefCell::new(None),
@@ -515,6 +529,7 @@ pub struct Router {
     start: String,
     routes: Vec<FlatRoute>,
     root: Option<Render>,
+    not_found: Option<Render>,
     app_scope: Scope,
     owner: RefCell<Option<Owner>>,
     history: RefCell<Option<Rc<dyn History>>>,
@@ -629,10 +644,10 @@ impl Router {
                     (r.render.clone(), r.feature.scope(owner), params)
                 }
                 Resolved::Root(root) => (root.clone(), self.app_scope.clone(), Vec::new()),
-                Resolved::NotFound => {
-                    let msg = format!("No screen for {path}");
-                    return message(msg);
-                }
+                Resolved::NotFound => match &self.not_found {
+                    Some(screen) => (screen.clone(), self.app_scope.clone(), Vec::new()),
+                    None => return message(NOT_FOUND.into()),
+                },
             };
         let screen_scope = scope.child();
         screen_scope.provide(RouteParams {
@@ -648,6 +663,10 @@ impl Router {
         )
     }
 }
+
+/// What serge draws for an address no route matches when the app has no
+/// `.not_found(..)` screen.
+pub const NOT_FOUND: &str = "Page not found";
 
 enum Resolved<'a> {
     Route(&'a FlatRoute, Vec<(String, String)>),
@@ -690,6 +709,12 @@ impl Assembled {
     /// Whether the app declares a root screen in addition to its named routes.
     pub fn has_root(&self) -> bool {
         self.router.root.is_some()
+    }
+
+    /// Whether the app declares its own not-found screen
+    /// ([`SergeApp::not_found`]).
+    pub fn has_not_found(&self) -> bool {
+        self.router.not_found.is_some()
     }
 
     /// The router.
