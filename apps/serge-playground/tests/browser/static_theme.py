@@ -2,8 +2,10 @@
 
 Each page must follow the OS light or dark theme from its first frame,
 because serge.css is a render-blocking link in the head and the theme is a
-media query. Hydration must not change the colours. A 375px phone viewport
-must not scroll sideways (docs/05-implementation-plan.md §5, M2).
+media query. Hydration must not change the colours. On a 375px phone
+viewport no page, and no screen the hydrated app's nav opens, may scroll
+sideways or break a short word across lines (docs/05-implementation-plan.md
+§5, M2).
 
 Chrome is driven over its DevTools pipe (--remote-debugging-pipe), so the
 check needs Chrome but no ChromeDriver. Set CHROME_BIN to choose the binary,
@@ -31,6 +33,9 @@ THEMES = {
     "dark": {"background": "rgb(21, 23, 28)", "text": "rgb(232, 234, 239)", "surface": "rgb(31, 34, 41)"},
 }
 PHONE = {"width": 375, "height": 812, "deviceScaleFactor": 2, "mobile": True}
+# The playground's nav links: once hydrated, the router shows each screen
+# without asking the static host for it.
+SCREENS = ["Counter", "Todos", "Editor", "Saved", "Telemetry", "Sign in", "Home"]
 
 PROBE = r"""(() => {
   const css = (el, p) => el ? getComputedStyle(el).getPropertyValue(p) : null;
@@ -149,8 +154,9 @@ class Chrome:
         return target, session
 
 
-def evaluate(chrome, session, expression):
-    result = chrome.send("Runtime.evaluate", {"expression": expression, "returnByValue": True}, session)
+def evaluate(chrome, session, expression, wait=False):
+    result = chrome.send("Runtime.evaluate",
+                         {"expression": expression, "returnByValue": True, "awaitPromise": wait}, session)
     if "exceptionDetails" in result:
         raise RuntimeError(result["exceptionDetails"])
     return result["result"].get("value")
@@ -183,6 +189,40 @@ def open_page(chrome, url, theme, js):
     return target, session
 
 
+def fits(probe, case):
+    assert probe["scrollWidth"] <= probe["clientWidth"], (
+        f"{case}: scrolls sideways ({probe['scrollWidth']} > {probe['clientWidth']}): {probe['wide']}")
+    assert not probe["broken"], f"{case}: words broken across lines: {probe['broken']}"
+
+
+def screenshot(chrome, session, shots, name):
+    if shots:
+        png = chrome.send("Page.captureScreenshot", {"format": "png"}, session)["data"]
+        (shots / f"{name}.png").write_bytes(base64.b64decode(png))
+
+
+def follow_nav(chrome, session, theme, shots):
+    """Opens every screen from the nav and checks that it fits 375px."""
+    for label in SCREENS:
+        clicked = evaluate(chrome, session, f"""(() => {{
+            const link = [...document.querySelectorAll('a.serge-link')]
+              .find(a => a.textContent.trim() === {json.dumps(label)});
+            if (link) link.click();
+            return !!link;
+        }})()""")
+        assert clicked, f"no nav link {label!r}"
+        # Let the router and the screen's first effects run.
+        time.sleep(0.3)
+        evaluate(chrome, session, "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))", wait=True)
+        probe = evaluate(chrome, session, PROBE)
+        where = evaluate(chrome, session, "location.pathname")
+        case = f"{where} via {label!r} ({theme}, JS on)"
+        assert probe["background"] == THEMES[theme]["background"], f"{case}: body {probe['background']}"
+        fits(probe, case)
+        screenshot(chrome, session, shots, f"nav-{where.strip('/').replace('/', '-') or 'home'}-{theme}")
+        print(f"ok  {case}: {probe['scrollWidth']}px wide")
+
+
 def check(chrome, base, path, theme, js, shots, server_html=True):
     target, session = open_page(chrome, base + path, theme, js)
     try:
@@ -199,17 +239,15 @@ def check(chrome, base, path, theme, js, shots, server_html=True):
             assert probe["widgetText"] == colours["text"], f"{case}: .serge-text {probe['widgetText']}"
         if probe["card"] is not None:
             assert probe["card"] == colours["surface"], f"{case}: .serge-card {probe['card']}"
-        assert probe["scrollWidth"] <= probe["clientWidth"], (
-            f"{case}: scrolls sideways ({probe['scrollWidth']} > {probe['clientWidth']}): {probe['wide']}")
-        assert not probe["broken"], f"{case}: words broken across lines: {probe['broken']}"
+        fits(probe, case)
         if js:
             frames = evaluate(chrome, session, "window.__frames")
             assert frames and set(frames) == {colours["background"]}, f"{case}: body colours by frame {set(frames)}"
-        if shots:
-            name = path.strip("/").removesuffix(".html").replace("/", "-") or "home"
-            png = chrome.send("Page.captureScreenshot", {"format": "png"}, session)["data"]
-            (shots / f"{name}-{theme}-{'js' if js else 'nojs'}.png").write_bytes(base64.b64decode(png))
+        name = path.strip("/").removesuffix(".html").replace("/", "-") or "home"
+        screenshot(chrome, session, shots, f"{name}-{theme}-{'js' if js else 'nojs'}")
         print(f"ok  {case}: {probe['background']}, {probe['scrollWidth']}px wide")
+        if js:
+            follow_nav(chrome, session, theme, shots)
     finally:
         chrome.send("Target.closeTarget", {"targetId": target})
 
@@ -255,7 +293,8 @@ def main():
                 server_html = "data-serge-prerendered" in page.read_text()
                 for theme in THEMES:
                     check(chrome, base, path, theme, js=False, shots=shots, server_html=server_html)
-            # The home page also hydrates: the colours stay, frame by frame.
+            # The home page also hydrates: the colours stay, frame by frame,
+            # and every screen it links to fits the phone.
             for theme in THEMES:
                 check(chrome, base, "/", theme, js=True, shots=shots)
         finally:
