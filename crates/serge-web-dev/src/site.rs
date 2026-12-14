@@ -10,6 +10,10 @@ pub struct Site {
     /// The canonical origin, without a trailing slash
     /// (`https://hyperish.co`).
     pub origin: String,
+    /// `trailing_slash = true`: the static export writes `/docs` as
+    /// `docs/index.html` and its canonical address as `/docs/`; by default
+    /// `docs.html` and `/docs` (`docs/03-adapters-and-pipeline.md` §3.6).
+    pub trailing_slash: bool,
 }
 
 /// The app's `site` table, if it has one.
@@ -26,16 +30,23 @@ pub fn site(package: &Package) -> Result<Option<Site>, Error> {
     };
     let table = value.as_object().ok_or_else(|| bad("must be a table"))?;
     for key in table.keys() {
-        if key != "origin" {
+        if key != "origin" && key != "trailing_slash" {
             return Err(bad(&format!("has an unknown key `{key}`")));
         }
     }
+    let trailing_slash = match table.get("trailing_slash") {
+        None => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| bad("`trailing_slash` must be `true` or `false`"))?,
+    };
     let origin = table
         .get("origin")
         .and_then(|o| o.as_str())
         .ok_or_else(|| bad("needs `origin`, the site's canonical address"))?;
     Ok(Some(Site {
         origin: parse_origin(origin).map_err(|why| bad(&format!("origin `{origin}` {why}")))?,
+        trailing_slash,
     }))
 }
 
@@ -87,6 +98,15 @@ mod tests {
     }
 
     #[test]
+    fn the_trailing_slash_layout_is_chosen_in_the_table() {
+        let read = |v| site(&package(v)).unwrap().unwrap().trailing_slash;
+        assert!(!read(serde_json::json!({ "origin": "https://a.co" })));
+        assert!(read(
+            serde_json::json!({ "origin": "https://a.co", "trailing_slash": true })
+        ));
+    }
+
+    #[test]
     fn other_values_are_errors_that_say_what_to_write() {
         for bad in [
             serde_json::json!("https://hyperish.co"),
@@ -95,6 +115,7 @@ mod tests {
             serde_json::json!({ "origin": "https://hyperish.co/docs" }),
             serde_json::json!({ "origin": "https://" }),
             serde_json::json!({ "origin": "https://a.co", "base": "/" }),
+            serde_json::json!({ "origin": "https://a.co", "trailing_slash": "yes" }),
         ] {
             let e = site(&package(bad.clone())).unwrap_err();
             assert!(e.to_string().contains("site = { origin"), "{bad}: {e}");

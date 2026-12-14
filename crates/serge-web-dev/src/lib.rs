@@ -16,6 +16,7 @@ mod production;
 mod public;
 mod server;
 mod site;
+mod static_site;
 mod tools;
 mod workspace;
 
