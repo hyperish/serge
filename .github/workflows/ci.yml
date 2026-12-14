@@ -73,6 +73,7 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy -p serge-native-sys --all-features --all-targets --locked -- -D warnings
           cargo clippy -p serge-playground --features server --all-targets --locked -- -D warnings
+          cargo clippy -p serge --no-default-features --lib --locked -- -D warnings
           cargo clippy -p serge -p serge-web-dom -p serge-adapter-client -p serge-playground -p serge-site --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
       # GPU checks fail instead of skipping when no adapter is found.
       - name: Run tests

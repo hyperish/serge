@@ -487,6 +487,59 @@ fn unknown_addresses_draw_the_not_found_screen() {
 }
 
 #[component]
+pub fn Listed() -> Element {
+    ui! {
+        Stack {
+            Text { "Listed" }
+            Link { to: "/projects/1", "Listed project" }
+            Link { to: "/projects/2", "Unlisted project" }
+        }
+    }
+}
+
+/// A parameterised `hydrate` route draws only the paths the builder listed
+/// in the page (`#serge-listed`, `docs/03-adapters-and-pipeline.md` §3.2):
+/// another path of the pattern is not a page of the site, so the router
+/// leaves its link to the browser and draws the not-found screen there.
+#[wasm_bindgen_test]
+fn only_the_listed_paths_of_a_hydrated_pattern_are_drawn() {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let block = doc.create_element("script").unwrap();
+    block.set_attribute("type", "application/json").unwrap();
+    block.set_id("serge-listed");
+    block.set_text_content(Some(r#"{"/projects/{id}":["/projects/1"]}"#));
+    doc.body().unwrap().append_child(&block).unwrap();
+    let app = SergeApp::new()
+        .feature(
+            feature()
+                .route("/", Listed)
+                .hydrate_route("/projects/{id}", ProjectScreen)
+                // The wasm build drops the listing; the block carries it.
+                .paths(|| ["/projects/1"]),
+        )
+        .not_found(Missing)
+        .start_path("/")
+        .assemble()
+        .unwrap();
+    let router = app.router();
+    assert!(router.draws("/projects/2"), "before the block is read");
+    serge_web_dom::apply_listed_paths(&doc, &app);
+    block.remove();
+    assert!(router.draws("/projects/1"));
+    assert!(!router.draws("/projects/2"));
+
+    let c = container();
+    let prevented = record_clicks(&c);
+    let _m = mount(&c, app.scope.clone(), move || app.element());
+    find(&c, ".serge-link", "Unlisted project").click();
+    find(&c, ".serge-link", "Listed project").click();
+    assert_eq!(prevented.borrow().as_slice(), [false, true]);
+    assert_eq!(texts(&c, ".serge-text"), ["Project 1"]);
+    router.navigate("/projects/2");
+    assert_eq!(texts(&c, ".serge-text"), ["Nothing here"]);
+}
+
+#[component]
 pub fn LinkTargets() -> Element {
     let to = signal(String::from("notes/1"));
     ui! {

@@ -84,11 +84,11 @@
     - 클라이언트 라우터가 not-found 라우트와, 파라미터가 있는 `hydrate` 패턴의 나열한 경로를 압니다([§3.2](03-adapters-and-pipeline.md#route-delivery)).
     - CI가 export한 각 hydrate 페이지에서 하이드레이션 전과 뒤의 `#serge-root`와 `<title>`이 같은지 봅니다.
   - **라우트 나열**: 경로는 코드에서 나열하고, 파라미터가 있는 공개 라우트는 경로를 나열해야 합니다. `static`·`hydrate` 패턴은 나열한 경로만 내고, 지금처럼 패턴 자체를 `csr`로 함께 내지는 않습니다. `[package.metadata.serge]`의 `ssg`·`ssr` 목록(`03-adapters-and-pipeline.md` §3)은 덮어쓰기용으로 남습니다. `ssr`은 세 방식과 따로, orbic이 요청 때 렌더할 패턴입니다(코드에서 `static`으로 정한 패턴은 적을 수 없음, [§3.2](03-adapters-and-pipeline.md#route-delivery)).
-  - **지금**:
+  - **지금 (41dea66)**:
     - SSG 경로는 그 Cargo 목록뿐이고, 모든 SSG 페이지가 wasm을 부르는 같은 셸로 나가 하이드레이션합니다(`crates/serge-web-dev/src/production.rs:296-321`, `:436-445`, `crates/serge-web-dev/src/bundle.rs:39`).
     - 하이드레이션 뒤 제목은 `app.title`로 덮입니다(`crates/serge-web-dom/src/lib.rs:254`).
     - 클라이언트 라우터는 모르는 경로를 "No screen for {path}"로 바꿉니다(`crates/serge-router/src/lib.rs:562-565`).
-  - **구현 상태**: 없습니다. 계획의 M1입니다. [라우트별 전달 방식](03-adapters-and-pipeline.md#route-delivery)
+  - **구현 상태**: 구현했습니다(2026-12-14). 선언은 `.static_route`·`.hydrate_route`·`.paths(..)`이고(`01-dx-and-dsl.md` "전달 방식과 경로 나열"), 클라이언트 라우터는 not-found 화면과 나열한 경로를 압니다. 위 "지금"은 41dea66의 모습입니다. head API가 클라이언트의 제목을 맡는 일과 하이드레이션 전후를 비교하는 CI는 M1의 head 단계에 남았습니다. [라우트별 전달 방식](03-adapters-and-pipeline.md#route-delivery)
 - **정적 호스트: export 어댑터와 이전 에셋 예외** (제안, 2026-12-08)
   - **결정**: 검증된 번들을 plain 파일 폴더로 바꿔 쓰는 출력을 `serge-web-dev`에 둡니다.
     - 내보내는 것: 라우트마다 HTML, 해시 에셋(`assets/`), `404.html`, `public/`의 루트 파일, `sitemap.xml`, `robots.txt`, `_redirects`(301). 폴더의 자리는 M1에서 정합니다.

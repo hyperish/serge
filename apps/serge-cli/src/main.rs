@@ -121,6 +121,15 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some((s, rest)) if s == "build" => build(rest),
+        // `build`'s own child: loads an app library's page exporter.
+        Some((s, [dylib, request, output])) if s == serge_web_dev::EXPORT_HOST_ARG => {
+            let code = serge_web_dev::run_library_exporter(
+                std::path::Path::new(dylib),
+                std::path::Path::new(request),
+                std::path::Path::new(output),
+            );
+            return ExitCode::from(u8::try_from(code).unwrap_or(1));
+        }
         Some((s, rest)) if s == "dev" => dev(rest),
         Some((s, rest)) if s == "widgets" => widget_sources(rest),
         Some((s, rest)) if (s == "--help" || s == "-h") && rest.is_empty() => {
@@ -203,6 +212,9 @@ fn build(args: &[String]) -> Result<(), Fail> {
             release: !o.debug,
             features: o.features.clone(),
             out_dir: o.out.clone(),
+            // A web app's library exports its pages in a process of this
+            // tool (`serge::exporter!`).
+            export_host: std::env::current_exe().ok(),
         };
         let b = serge_web_dev::build_production(&ws, app, &opts)?;
         eprintln!("hyve-serge: {} → {}", app.name, b.dir.display());
@@ -507,6 +519,7 @@ fn dev_web(o: &Opts, native: Option<()>) -> Result<(), Fail> {
                 release: o.release,
                 features: o.features.clone(),
                 out_dir: Some(dir.path().into()),
+                export_host: None,
             },
         )?;
         Ok(dir)

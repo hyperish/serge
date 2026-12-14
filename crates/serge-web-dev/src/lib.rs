@@ -10,15 +10,20 @@
 //! `[package.metadata.serge] web = true` in its manifest.
 
 mod bundle;
+mod exporter;
+mod pages;
 mod production;
 mod public;
 mod server;
+mod site;
 mod tools;
 mod workspace;
 
 pub use bundle::{BuildOptions, Bundle, build_web};
+pub use exporter::{EXPORT_HOST_ARG, NO_EXPORTER, run_library_exporter};
 pub use production::build_production;
 pub use server::{DevServer, Proxy, Reload};
+pub use site::{Site, site};
 pub use workspace::{Package, Workspace};
 
 /// A failure with a hint for the user.

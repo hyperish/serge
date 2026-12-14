@@ -1,6 +1,7 @@
-//! The site fixture (`apps/serge-site`) through `hyve-serge`: `public/`
+//! The site fixture (`apps/serge-site`) through `hyve-serge`: its pages by
+//! delivery mode, exported from its library (§3.2, §3.3), and `public/`
 //! files at their own addresses in the dev server and the production
-//! bundle (`docs/03-adapters-and-pipeline.md` §3.5).
+//! bundle (§3.5 of `docs/03-adapters-and-pipeline.md`).
 #![allow(missing_docs)]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -10,6 +11,8 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 const SECURITY_TXT: &str = include_str!("../../serge-site/public/.well-known/security.txt");
+/// `serge_site::STATIC_ONLY`: drawn only by a `static` page.
+const STATIC_ONLY: &str = "Only in the static install guide";
 
 fn hyve_serge(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_hyve-serge"))
@@ -79,6 +82,69 @@ fn public_files_ship_at_their_own_addresses_in_the_bundle() {
             .iter()
             .all(|a| !a.url.ends_with("security.txt")),
         "a public file became a hashed asset"
+    );
+    let _ = std::fs::remove_dir_all(out);
+}
+
+/// The site has no exporter executable: its pages come from its library
+/// (`serge::exporter!`). Static pages carry no module script, and the code
+/// only they draw stays out of the wasm; the hydrated page keeps both.
+#[test]
+fn static_pages_load_no_wasm_and_their_code_stays_out_of_it() {
+    let out = scratch("delivery");
+    build(&out);
+    let checked = serge_web_ssr::VerifiedBundle::open(&out, &["/v1"]).unwrap();
+    let page = |path: &str| {
+        let route = checked
+            .manifest
+            .routes
+            .iter()
+            .find(|r| r.pattern() == path)
+            .unwrap_or_else(|| panic!("no route {path}"));
+        assert!(
+            matches!(route, serge_web_ssr::SergeRoute::Ssg { .. }),
+            "{path} is not prerendered"
+        );
+        String::from_utf8(checked.pages[route.file().unwrap()].to_vec()).unwrap()
+    };
+    for path in ["/", "/docs", "/docs/install", "/docs/routing", "/about"] {
+        let html = page(path);
+        assert!(!html.contains("type=\"module\""), "{path}: {html}");
+        assert!(!html.contains("data-serge-prerendered"), "{path}: {html}");
+        // The base stylesheet the runtime would inject comes with the page.
+        assert!(
+            html.contains("<style id=\"serge-style\">:root {") && html.contains(".serge-link"),
+            "{path}: {html}"
+        );
+    }
+    assert!(page("/docs/install").contains(STATIC_ONLY));
+    assert!(page("/docs/routing").contains("How routes work"));
+    let search = page("/search");
+    assert!(search.contains("type=\"module\""), "{search}");
+    assert!(search.contains("data-serge-prerendered") && search.contains("Search the site"));
+    assert!(!search.contains("serge-style"), "{search}");
+    // An unlisted document is not a page of the site.
+    assert!(
+        !checked
+            .manifest
+            .routes
+            .iter()
+            .any(|r| r.pattern().contains('{'))
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.join("index.html")).unwrap(),
+        page("/")
+    );
+
+    let wasm = std::fs::read(out.join("app_bg.wasm")).unwrap();
+    let text = String::from_utf8_lossy(&wasm);
+    assert!(
+        text.contains("Search the site"),
+        "a hydrated page's text is in the wasm"
+    );
+    assert!(
+        !text.contains(STATIC_ONLY),
+        "a static page's code reached the wasm"
     );
     let _ = std::fs::remove_dir_all(out);
 }

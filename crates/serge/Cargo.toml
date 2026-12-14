@@ -12,18 +12,24 @@ keywords = ["hyperish", "ui", "gui", "wasm", "cross-platform"]
 categories = ["gui", "web-programming"]
 
 [features]
-native-metal = ["serge-native-gpu/native-metal"]
-native-camera = ["native-system", "serge-native-gpu/camera", "serge-native-sys/vulkan-camera"]
+default = ["native"]
+## The native window, renderers and headless testing (`serge::testing`,
+## `serge::desktop`). A web-only app can leave it out with
+## `default-features = false`: its library then builds for the host (to
+## export its pages) without winit, wgpu or the text and layout stacks.
+native = ["dep:serge-native", "dep:serge-native-cpu", "dep:serge-native-gpu", "dep:serge-platform-desktop"]
+native-metal = ["native", "serge-native-gpu/native-metal"]
+native-camera = ["native", "native-system", "serge-native-gpu/camera", "serge-native-sys/vulkan-camera"]
 bluetooth = ["native-system", "serge-native-sys/bluetooth"]
 midi = ["native-system", "serge-native-sys/midi"]
-webview = ["serge-platform-desktop/webview", "dep:serge-adapter-webview", "serge-adapter-webview/native-host"]
-native-hotpatch = ["dep:serge-native-hotpatch", "serge-platform-desktop/hotpatch"]
+webview = ["native", "serge-platform-desktop/webview", "dep:serge-adapter-webview", "serge-adapter-webview/native-host"]
+native-hotpatch = ["native", "dep:serge-native-hotpatch", "serge-platform-desktop/hotpatch"]
 ionic = ["dep:serge-web-ionic", "serge-web-dom/ionic"]
 ipc = ["serge-adapter-client/ipc"]
 shm = ["serge-adapter-client/shm"]
 realtime = ["serge-adapter-client/realtime"]
 native-system = ["dep:serge-native-sys"]
-desktop-system = ["native-system", "serge-platform-desktop/system"]
+desktop-system = ["native", "native-system", "serge-platform-desktop/system"]
 
 [dependencies]
 serge-adapter-webview = { workspace = true, optional = true }
@@ -35,6 +41,7 @@ serge-core.workspace = true
 serge-macros.workspace = true
 serge-router.workspace = true
 serge-style.workspace = true
+sha2.workspace = true
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 serge-native-hotpatch = { workspace = true, optional = true }
@@ -51,12 +58,11 @@ web-sys = { workspace = true, features = ["Window", "Storage", "Document", "Elem
 serge-native-sys = { workspace = true, optional = true }
 serge-web-ssr.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
-serge-native.workspace = true
-serge-native-cpu.workspace = true
-serge-native-gpu.workspace = true
-serge-platform-desktop.workspace = true
+serge-native = { workspace = true, optional = true }
+serge-native-cpu = { workspace = true, optional = true }
+serge-native-gpu = { workspace = true, optional = true }
+serge-platform-desktop = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys.workspace = true
