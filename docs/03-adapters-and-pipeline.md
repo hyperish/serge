@@ -393,7 +393,7 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 - `static` 페이지는 wasm을 받지 않습니다. 다만 배포 직전에 열린 페이지가 나중에 불러오는 이미지(`Image`의 기본 `loading: Loading::Lazy`)는 내용이 바뀌어 해시 URL이 달라졌으면 받지 못합니다. 새로 고치면 회복됩니다.
 - 배포 직전에 열린 `hydrate` 페이지가 사라진 에셋을 받지 못하면, SSG HTML은 그대로 보이되 wasm이 바뀌었으면 상호작용이 없고, 내용이 바뀐 lazy 이미지는 `static` 페이지처럼 받지 못합니다. 새로 고치면 회복됩니다.
 
-**지금 코드 (2026-12-14)**: 위 표대로 구현했습니다(`crates/serge-web-dev/src/static_site.rs`). `site`가 있는 앱의 `hyve-serge build`가 번들을 검증하고 설치한 뒤 이 폴더를 쓰고, 폴더와 `wrangler pages deploy <폴더>` 줄을 알립니다.
+**지금 코드 (2026-12-14)**: 위 표대로 구현했습니다(`crates/serge-web-dev/src/static_site.rs`). `site`가 있는 앱의 `hyve-serge build`가 번들을 검증하고 설치한 뒤 이 폴더를 쓰고, 폴더와 `wrangler pages deploy <폴더>` 줄을 알립니다. `hyve build` 아래에서는(`HYVE_STAGE_REPORT`가 있으면) 그 줄 대신 `site\t<패키지>\t<폴더>`를 보고 파일에 적고, hyve가 모든 일을 마친 뒤 그 줄을 보입니다(hyve `docs/01-dx-and-dsl.md` "정적 사이트"의 "단계 보고", 제안).
 - 끝 슬래시 변형은 `site = { origin = "..", trailing_slash = true }`로 고릅니다(제안, 2026-12-14). 기본은 `false`이고, 고르면 파일·canonical·sitemap·`_redirects`의 대상이 함께 바뀝니다. 위 #5 fixture의 결과로 정합니다(`04-open-questions.md` #5).
 - 라우트 HTML의 경로는 마디마다 ASCII 영숫자와 `-._~`만 쓰고, 마지막 마디에 확장자를 둘 수 없습니다(그런 파일은 `public/`에 둠). 어기면 export가 실패합니다.
 - `404.html`은 not-found 화면을 `static`으로 정했으면 모듈 스크립트 없이, 아니면(`csr`·`hydrate`, 앱이 정하지 않았으면 serge의 화면을 `static`으로) 하이드레이션하는 페이지로 씁니다. 클라이언트도 모르는 주소에 같은 화면을 그리기 때문입니다. noindex 태그를 갖고 canonical은 없습니다.
