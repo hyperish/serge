@@ -22,7 +22,8 @@ pub fn Home() -> Element {
 #[component]
 pub fn Post(slug: Path<String>) -> Element {
     let slug = slug.as_str().to_owned();
-    ui! { View { Text { "Post {slug}" } } }
+    let title = format!("Post {slug}");
+    ui! { View { Head { title: title.clone(), description: "A post" } Text { "Post {slug}" } } }
 }
 
 #[component]
@@ -124,6 +125,19 @@ fn one_run_exports_every_listed_path_and_the_not_found_page() {
     let post = &result.pages[1];
     assert!(post.html.contains("Post a"), "{}", post.html);
     assert_eq!(post.status, 200);
+    assert_eq!(post.title, "Post a");
+    assert!(
+        post.head
+            .contains(r#"<meta name="description" content="A post">"#),
+        "{}",
+        post.head
+    );
+    assert!(
+        post.head
+            .contains(r#"<link rel="canonical" href="https://example.com/posts/a">"#)
+    );
+    // A page without a `Head` has the app's title.
+    assert_eq!(result.pages[0].title, "Export test");
     assert!(!post.noindex);
     assert_eq!(
         post.canonical.as_deref(),
@@ -137,6 +151,11 @@ fn one_run_exports_every_listed_path_and_the_not_found_page() {
     let missing = &result.pages[3];
     assert!(missing.html.contains("Nothing here"), "{}", missing.html);
     assert_eq!((missing.status, missing.noindex), (404, true));
+    assert!(
+        missing
+            .head
+            .contains(r#"<meta name="robots" content="noindex">"#)
+    );
     assert_eq!(missing.canonical, None);
 }
 

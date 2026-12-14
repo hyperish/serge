@@ -1,8 +1,10 @@
 //! Native rendering and interchange contracts shared by the Serge builder and HTTP hosts.
 pub mod export;
+mod head;
 mod manifest;
 mod render;
 
+pub use head::{PageHead, render_page};
 pub use manifest::{
     SergeAsset, SergeBundleManifest, SergeRoute, VerifiedBundle, digest, media_type,
 };

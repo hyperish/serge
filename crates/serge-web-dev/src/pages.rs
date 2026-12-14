@@ -27,6 +27,9 @@ pub(crate) fn document(
     stylesheet: Option<&str>,
 ) -> Result<String, Error> {
     let mut html = set_title(shell, &page.title);
+    if page.icon {
+        html = drop_empty_icon(&html);
+    }
     if !page.head.is_empty() {
         html = insert_head(&html, &page.head);
     }
@@ -63,7 +66,7 @@ pub(crate) fn app_shell(shell: &str, listed: Option<&str>) -> String {
 /// `<script type="application/json" id="serge-listed">` with the listed
 /// paths of each `hydrate` pattern with parameters (`{"/docs/{p}":
 /// ["/docs/a"]}`), or `None` when there is none. Every `<` is written as
-/// `<` so the block cannot end early.
+/// `\u003c` so the block cannot end early.
 pub(crate) fn listed_block(routes: &[ExportRoute]) -> Option<String> {
     let listed: BTreeMap<&str, &[String]> = routes
         .iter()
@@ -93,6 +96,27 @@ pub(crate) fn set_title(shell: &str, title: &str) -> String {
         return out;
     }
     insert_head(shell, &format!("{tag}\n"))
+}
+
+/// The default shell's empty icon link, which stops the browser asking for
+/// `/favicon.ico` (and logging its 404) when the app has no icon.
+pub(crate) const EMPTY_ICON: &str = "<link rel=\"icon\" href=\"data:,\">";
+
+/// The shell without [`EMPTY_ICON`]: the page links an icon of its own, or
+/// `public/favicon.ico` answers the browser (§3.4).
+pub(crate) fn drop_empty_icon(shell: &str) -> String {
+    match shell.find(EMPTY_ICON) {
+        Some(at) => {
+            let end = at + EMPTY_ICON.len();
+            let end = if shell[end..].starts_with('\n') {
+                end + 1
+            } else {
+                end
+            };
+            format!("{}{}", &shell[..at], &shell[end..])
+        }
+        None => shell.to_owned(),
+    }
 }
 
 /// `tags` inserted before `</head>`.
@@ -164,6 +188,23 @@ mod tests {
             html: html.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_page_with_its_own_icon_loses_the_empty_one() {
+        let shell = SHELL.replace("</head>", &format!("{EMPTY_ICON}\n</head>"));
+        let mut p = page("Docs", "");
+        p.head = "<link rel=\"icon\" href=\"/favicon.svg\">\n".into();
+        let plain = document(&shell, &page("Docs", ""), Delivery::Static, None, None).unwrap();
+        assert!(plain.contains(EMPTY_ICON), "{plain}");
+        p.icon = true;
+        let own = document(&shell, &p, Delivery::Static, None, None).unwrap();
+        assert!(!own.contains(EMPTY_ICON), "{own}");
+        assert!(
+            own.contains("<link rel=\"icon\" href=\"/favicon.svg\">\n</head>"),
+            "{own}"
+        );
+        assert_eq!(drop_empty_icon(SHELL), SHELL);
     }
 
     #[test]

@@ -114,6 +114,10 @@ pub struct ExportPage {
     /// The other `<head>` tags, escaped and ready to insert (§3.4).
     #[serde(default)]
     pub head: String,
+    /// Whether `head` links an icon (`rel="icon"`), so the builder drops the
+    /// shell's empty one.
+    #[serde(default)]
+    pub icon: bool,
     /// The canonical absolute URL, when there is an origin or the page set
     /// one.
     #[serde(default)]

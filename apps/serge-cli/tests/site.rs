@@ -86,6 +86,68 @@ fn public_files_ship_at_their_own_addresses_in_the_bundle() {
     let _ = std::fs::remove_dir_all(out);
 }
 
+/// The prerendered page at `path` in a built bundle.
+fn page(checked: &serge_web_ssr::VerifiedBundle, path: &str) -> String {
+    let route = checked
+        .manifest
+        .routes
+        .iter()
+        .find(|r| r.pattern() == path)
+        .unwrap_or_else(|| panic!("no route {path}"));
+    assert!(
+        matches!(route, serge_web_ssr::SergeRoute::Ssg { .. }),
+        "{path} is not prerendered"
+    );
+    String::from_utf8(checked.pages[route.file().unwrap()].to_vec()).unwrap()
+}
+
+/// Each page's `Head` over the layout's (`docs/03-adapters-and-pipeline.md`
+/// §3.4): its own title, the layout's defaults for what it does not set,
+/// canonical and `og:url` from the site origin, and the page's icon in
+/// place of the shell's empty one.
+#[test]
+fn every_page_gets_its_title_and_head() {
+    let out = scratch("head");
+    build(&out);
+    let checked = serge_web_ssr::VerifiedBundle::open(&out, &["/v1"]).unwrap();
+    let install = page(&checked, "/docs/install");
+    for want in [
+        "<title>Install · Serge site</title>",
+        r#"<meta name="description" content="A small site built with serge.">"#,
+        r#"<link rel="canonical" href="https://site.serge.example/docs/install">"#,
+        r#"<meta property="og:title" content="Install · Serge site">"#,
+        r#"<meta property="og:url" content="https://site.serge.example/docs/install">"#,
+        r#"<meta name="twitter:card" content="summary">"#,
+        r#"<link rel="icon" href="/favicon.svg" type="image/svg+xml">"#,
+        r##"<meta name="theme-color" content="#0b0b0f">"##,
+    ] {
+        assert!(install.contains(want), "missing {want} in\n{install}");
+    }
+    assert_eq!(install.matches("<title>").count(), 1, "{install}");
+    assert!(!install.contains("href=\"data:,\""), "{install}");
+    assert!(!install.contains("noindex"), "{install}");
+
+    let docs = page(&checked, "/docs");
+    assert!(docs.contains(r#"<meta name="description" content="How to build with serge.">"#));
+    let home = page(&checked, "/");
+    assert!(home.contains("<title>Serge site</title>"), "{home}");
+    assert!(home.contains(r#"<link rel="canonical" href="https://site.serge.example/">"#));
+    assert!(
+        home.contains(r#"<script type="application/ld+json">{"@context":"https://schema.org""#)
+    );
+    let about = page(&checked, "/about");
+    assert!(about.contains(
+        r#"<meta property="og:image" content="https://site.serge.example/favicon.svg">"#
+    ));
+    // The hydrated page has its title before the wasm runs.
+    let search = page(&checked, "/search");
+    assert!(
+        search.contains("<title>Search · Serge site</title>"),
+        "{search}"
+    );
+    let _ = std::fs::remove_dir_all(out);
+}
+
 /// The site has no exporter executable: its pages come from its library
 /// (`serge::exporter!`). Static pages carry no module script, and the code
 /// only they draw stays out of the wasm; the hydrated page keeps both.
@@ -94,19 +156,7 @@ fn static_pages_load_no_wasm_and_their_code_stays_out_of_it() {
     let out = scratch("delivery");
     build(&out);
     let checked = serge_web_ssr::VerifiedBundle::open(&out, &["/v1"]).unwrap();
-    let page = |path: &str| {
-        let route = checked
-            .manifest
-            .routes
-            .iter()
-            .find(|r| r.pattern() == path)
-            .unwrap_or_else(|| panic!("no route {path}"));
-        assert!(
-            matches!(route, serge_web_ssr::SergeRoute::Ssg { .. }),
-            "{path} is not prerendered"
-        );
-        String::from_utf8(checked.pages[route.file().unwrap()].to_vec()).unwrap()
-    };
+    let page = |path: &str| page(&checked, path);
     for path in ["/", "/docs", "/docs/install", "/docs/routing", "/about"] {
         let html = page(path);
         assert!(!html.contains("type=\"module\""), "{path}: {html}");

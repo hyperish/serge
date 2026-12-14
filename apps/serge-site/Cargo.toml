@@ -25,6 +25,7 @@ wasm-bindgen.workspace = true
 [package.metadata.serge]
 web = true
 desktop = false
+site = { origin = "https://site.serge.example" }
 
 [lints]
 workspace = true
