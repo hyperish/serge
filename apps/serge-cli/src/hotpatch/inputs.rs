@@ -21,7 +21,11 @@ impl Inputs {
             .output()
             .map_err(dev_error)?;
         if !response.status.success() {
-            return Err(dev_error("could not resolve native build inputs"));
+            // Cargo's reason (a yanked pin, a missing path dependency).
+            return Err(dev_error(format!(
+                "could not resolve native build inputs:\n{}",
+                String::from_utf8_lossy(&response.stderr).trim_end()
+            )));
         }
         let meta: Value = serde_json::from_slice(&response.stdout).map_err(dev_error)?;
         let pkgs = meta["packages"]
@@ -207,5 +211,42 @@ impl Inputs {
             exact: raw.finalize().into(),
             shape: (checked && !symlink).then(|| shape.finalize().into()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// When Cargo cannot resolve the app, the error says what Cargo said:
+    /// the line alone told CI nothing when serde's pin was yanked.
+    #[test]
+    fn a_failed_resolve_says_what_cargo_said() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nno-such-dep = { path = \"no-such-dep\" }\n\n[workspace]\n",
+        )
+        .unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+        let ws = Workspace {
+            root: dir.path().to_owned(),
+            target_dir: dir.path().join("target"),
+            packages: Vec::new(),
+        };
+        let Err(Fail::Error(e)) = Inputs::resolve(&ws, "app", "app") else {
+            panic!("a missing path dependency resolved");
+        };
+        assert!(
+            e.message
+                .starts_with("could not resolve native build inputs:\n"),
+            "{}",
+            e.message
+        );
+        // Cargo's wording changes between versions; the dependency's name
+        // is only in what Cargo said.
+        assert!(e.message.contains("`no-such-dep`"), "{}", e.message);
     }
 }
