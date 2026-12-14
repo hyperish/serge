@@ -37,7 +37,7 @@ const USAGE: &str = "usage:
   hyve-serge stages
   hyve-serge --version | --help
   hyve-serge widgets -p <package>
-  hyve-serge build [--debug] [-p <package>] [--features <a,b>] [--out <dir>]
+  hyve-serge build [--debug] [-p <package>] [--features <a,b>] [--out <dir>] [--site-out <dir>]
   hyve-serge dev [--web | --native] [-p <package>] [--port <n>] [--api-proxy <url>] [--features <a,b>] [--no-watch] [--release]";
 
 enum Fail {
@@ -60,6 +60,7 @@ struct Opts {
     package: Option<String>,
     features: Vec<String>,
     out: Option<PathBuf>,
+    site_out: Option<PathBuf>,
     port: Option<u16>,
     api_proxy: Option<String>,
     no_watch: bool,
@@ -92,6 +93,7 @@ fn parse(cmd: &str, args: &[String], allowed: &[&str]) -> Result<Opts, Fail> {
                     .filter(|s| !s.is_empty()),
             ),
             "--out" => o.out = Some(PathBuf::from(value()?)),
+            "--site-out" => o.site_out = Some(PathBuf::from(value()?)),
             "--port" => {
                 let v = value()?;
                 o.port = Some(
@@ -121,6 +123,15 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some((s, rest)) if s == "build" => build(rest),
+        // `build`'s own child: loads an app library's page exporter.
+        Some((s, [dylib, request, output])) if s == serge_web_dev::EXPORT_HOST_ARG => {
+            let code = serge_web_dev::run_library_exporter(
+                std::path::Path::new(dylib),
+                std::path::Path::new(request),
+                std::path::Path::new(output),
+            );
+            return ExitCode::from(u8::try_from(code).unwrap_or(1));
+        }
         Some((s, rest)) if s == "dev" => dev(rest),
         Some((s, rest)) if s == "widgets" => widget_sources(rest),
         Some((s, rest)) if (s == "--help" || s == "-h") && rest.is_empty() => {
@@ -181,7 +192,15 @@ fn build(args: &[String]) -> Result<(), Fail> {
     let o = parse(
         "build",
         args,
-        &["--web", "--debug", "-p", "--package", "--features", "--out"],
+        &[
+            "--web",
+            "--debug",
+            "-p",
+            "--package",
+            "--features",
+            "--out",
+            "--site-out",
+        ],
     )?;
     let ws = workspace()?;
     let packages: Vec<_> = if let Some(name) = &o.package {
@@ -203,11 +222,45 @@ fn build(args: &[String]) -> Result<(), Fail> {
             release: !o.debug,
             features: o.features.clone(),
             out_dir: o.out.clone(),
+            // A web app's library exports its pages in a process of this
+            // tool (`serge::exporter!`).
+            export_host: std::env::current_exe().ok(),
+            site_dir: o.site_out.clone(),
         };
         let b = serge_web_dev::build_production(&ws, app, &opts)?;
         eprintln!("hyve-serge: {} → {}", app.name, b.dir.display());
+        if let Some(site) = &b.site {
+            // A static site (`site = { origin = .. }`): the folder a static
+            // host serves, and how to put it on Cloudflare Pages. Under
+            // `hyve build` the deploy line is hyve's to show, after Cargo's
+            // output (`HYVE_STAGE_REPORT`, hyve docs/01 정적 사이트).
+            eprintln!("hyve-serge: {} static site → {}", app.name, site.display());
+            if !report_site(&app.name, site) {
+                eprintln!("  deploy: wrangler pages deploy {}", site.display());
+            }
+        }
     }
     Ok(())
+}
+
+/// Appends `site\t<package>\t<folder>` to the report file `hyve build`
+/// names in `HYVE_STAGE_REPORT`; false when there is none or it cannot be
+/// written.
+fn report_site(package: &str, site: &std::path::Path) -> bool {
+    use std::io::Write;
+    let Some(report) = std::env::var_os("HYVE_STAGE_REPORT") else {
+        return false;
+    };
+    let site = std::env::current_dir().map_or_else(|_| site.to_owned(), |here| here.join(site));
+    let Some(folder) = site.to_str().filter(|f| !f.contains(['\t', '\n'])) else {
+        return false;
+    };
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(report)
+        .and_then(|mut f| writeln!(f, "site\t{package}\t{folder}"))
+        .is_ok()
 }
 
 fn dev(args: &[String]) -> Result<(), Fail> {
@@ -507,6 +560,8 @@ fn dev_web(o: &Opts, native: Option<()>) -> Result<(), Fail> {
                 release: o.release,
                 features: o.features.clone(),
                 out_dir: Some(dir.path().into()),
+                export_host: None,
+                site_dir: None,
             },
         )?;
         Ok(dir)

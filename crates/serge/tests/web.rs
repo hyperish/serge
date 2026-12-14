@@ -449,6 +449,288 @@ async fn links_and_history_drive_the_router() {
 }
 
 #[component]
+pub fn Activation() -> Element {
+    ui! {
+        Stack {
+            Text { "Links" }
+            Link { to: "/projects/8", "Routed" }
+            Link { to: "projects/9", "Relative" }
+            Link { to: "https://example.com/x", "Other origin" }
+            Link { to: "mailto:a@example.com", "Mail" }
+            Link { to: "#section", "Anchor" }
+            Link { to: "/projects/7#files", "Path with fragment" }
+            Link { to: "/not-drawn", "Not drawn" }
+            Link { to: "/projects/10", "Targeted" }
+            Link { to: "/projects/11", "Downloaded" }
+        }
+    }
+}
+
+/// Records whether the app prevented each click that bubbles to `root`,
+/// then prevents it, so a click the app leaves to the browser does not
+/// navigate the test page away.
+fn record_clicks(root: &DomElement) -> std::rc::Rc<std::cell::RefCell<Vec<bool>>> {
+    use wasm_bindgen::closure::Closure;
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let f = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
+        log.borrow_mut().push(e.default_prevented());
+        e.prevent_default();
+    });
+    root.add_event_listener_with_callback("click", f.as_ref().unchecked_ref())
+        .unwrap();
+    f.forget();
+    seen
+}
+
+fn click_with(el: &HtmlElement, init: &web_sys::MouseEventInit) {
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let e = web_sys::MouseEvent::new_with_mouse_event_init_dict("click", init).unwrap();
+    el.dispatch_event(&e).unwrap();
+}
+
+/// Link activation (`docs/03-adapters-and-pipeline.md` §1.1): only a plain
+/// primary click on a same-origin address the client router draws goes to
+/// the router; the browser keeps every other click.
+#[wasm_bindgen_test]
+fn only_plain_clicks_on_drawn_same_origin_paths_go_to_the_router() {
+    let app = SergeApp::new()
+        .feature(
+            feature()
+                .route("/", Activation)
+                .route("/projects/{id}", ProjectScreen),
+        )
+        .start_path("/")
+        .assemble()
+        .unwrap();
+    let c = container();
+    let prevented = record_clicks(&c);
+    let _m = mount(&c, app.scope.clone(), move || app.element());
+    let link = |text| find(&c, ".serge-link", text);
+    let last = || {
+        *prevented
+            .borrow()
+            .last()
+            .expect("a click reached the container")
+    };
+
+    // Left to the browser: not prevented, the screen stays.
+    for text in [
+        "Other origin",
+        "Mail",
+        "Anchor",
+        "Path with fragment",
+        "Not drawn",
+    ] {
+        link(text).click();
+        assert!(!last(), "{text} was routed");
+        assert_eq!(texts(&c, ".serge-text"), ["Links"], "{text}");
+    }
+    link("Targeted").set_attribute("target", "_blank").unwrap();
+    link("Targeted").click();
+    assert!(!last(), "a link with a target was routed");
+    link("Downloaded").set_attribute("download", "").unwrap();
+    link("Downloaded").click();
+    assert!(!last(), "a link with download was routed");
+    for (name, init) in [
+        ("alt", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_alt_key(true);
+            i
+        }),
+        ("ctrl", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_ctrl_key(true);
+            i
+        }),
+        ("meta", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_meta_key(true);
+            i
+        }),
+        ("shift", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_shift_key(true);
+            i
+        }),
+        ("middle button", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_button(1);
+            i
+        }),
+    ] {
+        click_with(&link("Routed"), &init);
+        assert!(!last(), "a {name} click was routed");
+        assert_eq!(texts(&c, ".serge-text"), ["Links"], "{name}");
+    }
+
+    // Routed: prevented, and the router draws the screen. A relative `to`
+    // resolves against the page's address, as the browser would.
+    click_with(&link("Routed"), &web_sys::MouseEventInit::new());
+    assert!(last(), "a plain click on a drawn path was not routed");
+    assert_eq!(texts(&c, ".serge-text"), ["Project 8"]);
+    find(&c, ".serge-button", "Back").click();
+    assert_eq!(texts(&c, ".serge-text"), ["Links"]);
+    // The test runner serves its page at `/`, so `projects/9` is
+    // `/projects/9` there.
+    let page = web_sys::window().unwrap().location().pathname().unwrap();
+    assert_eq!(page, "/");
+    link("Relative").click();
+    assert!(last(), "a relative path was not routed");
+    assert_eq!(texts(&c, ".serge-text"), ["Project 9"]);
+}
+
+#[component]
+pub fn Missing() -> Element {
+    ui! {
+        Stack {
+            Text { "Nothing here" }
+            Link { to: "/", "Start" }
+        }
+    }
+}
+
+/// The client router draws the app's not-found screen for an address no
+/// route matches (`docs/03-adapters-and-pipeline.md` §3.5), so a server's
+/// 404 page keeps its content after the app mounts; links out of it are
+/// routed as usual.
+#[wasm_bindgen_test]
+fn unknown_addresses_draw_the_not_found_screen() {
+    let app = SergeApp::new()
+        .feature(feature().route("/", Home))
+        .not_found(Missing)
+        .start_path("/nope/at/all")
+        .assemble()
+        .unwrap();
+    let c = container();
+    let prevented = record_clicks(&c);
+    let _m = mount(&c, app.scope.clone(), move || app.element());
+    assert_eq!(texts(&c, ".serge-text"), ["Nothing here"]);
+    find(&c, ".serge-link", "Start").click();
+    assert_eq!(prevented.borrow().as_slice(), [true]);
+    assert_eq!(texts(&c, ".serge-text"), ["Home"]);
+}
+
+#[component]
+pub fn Listed() -> Element {
+    ui! {
+        Stack {
+            Text { "Listed" }
+            Link { to: "/projects/1", "Listed project" }
+            Link { to: "/projects/2", "Unlisted project" }
+        }
+    }
+}
+
+/// A parameterised `hydrate` route draws only the paths the builder listed
+/// in the page (`#serge-listed`, `docs/03-adapters-and-pipeline.md` §3.2):
+/// another path of the pattern is not a page of the site, so the router
+/// leaves its link to the browser and draws the not-found screen there.
+#[wasm_bindgen_test]
+fn only_the_listed_paths_of_a_hydrated_pattern_are_drawn() {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let block = doc.create_element("script").unwrap();
+    block.set_attribute("type", "application/json").unwrap();
+    block.set_id("serge-listed");
+    block.set_text_content(Some(r#"{"/projects/{id}":["/projects/1"]}"#));
+    doc.body().unwrap().append_child(&block).unwrap();
+    let app = SergeApp::new()
+        .feature(
+            feature()
+                .route("/", Listed)
+                .hydrate_route("/projects/{id}", ProjectScreen)
+                // The wasm build drops the listing; the block carries it.
+                .paths(|| ["/projects/1"]),
+        )
+        .not_found(Missing)
+        .start_path("/")
+        .assemble()
+        .unwrap();
+    let router = app.router();
+    assert!(router.draws("/projects/2"), "before the block is read");
+    serge_web_dom::apply_listed_paths(&doc, &app);
+    block.remove();
+    assert!(router.draws("/projects/1"));
+    assert!(!router.draws("/projects/2"));
+
+    let c = container();
+    let prevented = record_clicks(&c);
+    let _m = mount(&c, app.scope.clone(), move || app.element());
+    find(&c, ".serge-link", "Unlisted project").click();
+    find(&c, ".serge-link", "Listed project").click();
+    assert_eq!(prevented.borrow().as_slice(), [false, true]);
+    assert_eq!(texts(&c, ".serge-text"), ["Project 1"]);
+    router.navigate("/projects/2");
+    assert_eq!(texts(&c, ".serge-text"), ["Nothing here"]);
+}
+
+#[component]
+pub fn TitledHome() -> Element {
+    ui! {
+        Stack {
+            // A `Head` anywhere in the tree counts, here inside a card.
+            Card { Head { title: "Home page", description: "The start" } }
+            Text { "Home" }
+            Link { to: "/plain", "Plain" }
+            Link { to: "/live", "Live" }
+        }
+    }
+}
+
+#[component]
+pub fn Plain() -> Element {
+    ui! { Stack { Text { "Plain" } Link { to: "/live", "Live" } } }
+}
+
+#[component]
+pub fn LiveTitle() -> Element {
+    let n = signal(1);
+    ui! {
+        Stack {
+            Head { title: format!("Count {}", n()) }
+            Button { text: "More", clicked => { n.set(n.get() + 1); } }
+        }
+    }
+}
+
+/// `document.title` follows the page's `Head` (`docs/03-adapters-and-pipeline.md`
+/// §3.4): the screen's title over the layout's, the layout's when the
+/// screen sets none, a title that reads a signal as it changes, and the
+/// app's title once nothing sets one.
+#[wasm_bindgen_test]
+fn the_document_title_follows_the_mounted_heads() {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let before = doc.title();
+    let title = serge_web_dom::follow_head_title("Site");
+    let app = SergeApp::new()
+        .layout(|screen| ui! { View { Head { title: "Site default" } {screen} } })
+        .feature(
+            feature()
+                .route("/", TitledHome)
+                .route("/plain", Plain)
+                .route("/live", LiveTitle),
+        )
+        .start_path("/")
+        .assemble()
+        .unwrap();
+    let c = container();
+    let mounted = mount(&c, app.scope.clone(), move || app.element());
+    title.apply();
+    assert_eq!(doc.title(), "Home page");
+    find(&c, ".serge-link", "Plain").click();
+    assert_eq!(doc.title(), "Site default");
+    find(&c, ".serge-link", "Live").click();
+    assert_eq!(doc.title(), "Count 1");
+    find(&c, ".serge-button", "More").click();
+    assert_eq!(doc.title(), "Count 2");
+    mounted.unmount();
+    assert_eq!(doc.title(), "Site");
+    serge_core::set_head_sink(None);
+    doc.set_title(&before);
+}
+
+#[component]
 pub fn LinkTargets() -> Element {
     let to = signal(String::from("notes/1"));
     ui! {

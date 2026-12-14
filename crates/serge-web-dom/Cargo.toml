@@ -25,7 +25,7 @@ web-sys = { workspace = true, features = [
     "DomRect", "Element", "Event", "EventTarget", "History", "HtmlAnchorElement",
     "HtmlButtonElement", "HtmlCanvasElement", "HtmlElement", "HtmlHeadElement",
     "ImageData", "HtmlInputElement", "HtmlStyleElement", "KeyboardEvent", "Location", "MouseEvent", "Node",
-    "NodeList", "ResizeObserver", "ResizeObserverEntry", "Text", "Window",
+    "NodeList", "ResizeObserver", "ResizeObserverEntry", "Text", "Url", "Window",
 ] }
 
 [lints]

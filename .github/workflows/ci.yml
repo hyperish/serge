@@ -73,7 +73,8 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy -p serge-native-sys --all-features --all-targets --locked -- -D warnings
           cargo clippy -p serge-playground --features server --all-targets --locked -- -D warnings
-          cargo clippy -p serge -p serge-web-dom -p serge-adapter-client -p serge-playground --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+          cargo clippy -p serge --no-default-features --lib --locked -- -D warnings
+          cargo clippy -p serge -p serge-web-dom -p serge-adapter-client -p serge-playground -p serge-site --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
       # GPU checks fail instead of skipping when no adapter is found.
       - name: Run tests
         run: cargo test --workspace --locked
@@ -116,7 +117,7 @@ jobs:
           cargo metadata --manifest-path ../hyve/Cargo.toml --no-deps --format-version 1 \
             | jq -r '"[patch.crates-io]", (.packages[] | select(.publish == null) | "\(.name) = { path = \"\(.manifest_path | rtrimstr("/Cargo.toml"))\" }")' \
             > "$RUNNER_TEMP/siblings.toml"
-          cargo package --workspace --exclude serge-playground --config "$RUNNER_TEMP/siblings.toml"
+          cargo package --workspace --exclude serge-playground --exclude serge-site --config "$RUNNER_TEMP/siblings.toml"
 
   browser:
     name: Web target in headless Chrome
@@ -163,6 +164,8 @@ jobs:
         run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-playground/tests/browser/production.py
       - name: Check that pages follow the OS theme without JS and fit 375px in Chrome
         run: python3 apps/serge-playground/tests/browser/static_theme.py
+      - name: Verify the static site export in Chrome
+        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-site/tests/static_site.py
       - name: Verify WebTransport and both WebSocket rails in Chrome
         run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-playground/tests/browser/realtime.py
       - name: Save a playground project from Chrome through the server guard to SQLite

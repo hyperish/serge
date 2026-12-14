@@ -1,0 +1,31 @@
+[package]
+name = "serge-site"
+description = "A multi-page site built with serge, exported for a plain static host: the fixture of the static site plan (docs/05-implementation-plan.md §5, M1)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hyve.workspace = true
+# A web-only app: without serge's `native` feature its library builds for
+# the host (to export its pages) without the window and GPU stacks. Not
+# `workspace = true`, which would keep the default features.
+serge = { path = "../../crates/serge", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+
+[package.metadata.serge]
+web = true
+desktop = false
+site = { origin = "https://site.serge.example" }
+
+[lints]
+workspace = true

@@ -1,16 +1,18 @@
-"""Open the built playground's pages in headless Chrome, with and without JS.
+"""Open the built playground's pages and the site fixture's static export in
+headless Chrome, with and without JS.
 
 Each page must follow the OS light or dark theme from its first frame,
 because serge.css is a render-blocking link in the head and the theme is a
-media query. Hydration must not change the colours. On a 375px phone
-viewport no page, and no screen the hydrated app's nav opens, may scroll
-sideways or break a short word across lines (docs/05-implementation-plan.md
-§5, M2).
+media query. That holds for a `static` page too, which loads no wasm at all.
+Hydration must not change the colours. On a 375px phone viewport no page,
+and no screen the hydrated app's nav opens, may scroll sideways or break a
+short word across lines (docs/05-implementation-plan.md §5, M2).
 
 Chrome is driven over its DevTools pipe (--remote-debugging-pipe), so the
 check needs Chrome but no ChromeDriver. Set CHROME_BIN to choose the binary,
-SERGE_BUNDLE_DIR to check a bundle that is already built, and
-SERGE_SCREENSHOT_DIR to keep a PNG of every case.
+SERGE_BUNDLE_DIR and SERGE_SITE_DIR to check a playground bundle or a site
+folder that is already built, and SERGE_SCREENSHOT_DIR to keep a PNG of
+every case.
 """
 import base64
 import functools
@@ -21,11 +23,14 @@ from pathlib import Path
 import select
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "apps/serge-site/tests"))
+from static_site import handler as pages_handler  # noqa: E402
 
 # serge's built-in palette (crates/serge-style/src/theme.rs).
 THEMES = {
@@ -223,15 +228,23 @@ def follow_nav(chrome, session, theme, shots):
         print(f"ok  {case}: {probe['scrollWidth']}px wide")
 
 
-def check(chrome, base, path, theme, js, shots, server_html=True):
+def kind(html):
+    """How a built page is delivered: `hydrate`, `static` (server HTML and no
+    wasm) or `shell` (a CSR shell, with no server HTML)."""
+    if "data-serge-prerendered" in html:
+        return "hydrate"
+    return "shell" if '<div id="serge-root"></div>' in html else "static"
+
+
+def check(chrome, base, path, theme, js, shots, delivery="hydrate", nav=True, prefix=""):
     target, session = open_page(chrome, base + path, theme, js)
     try:
         probe = evaluate(chrome, session, PROBE)
         colours = THEMES[theme]
-        case = f"{path} ({theme}, JS {'on' if js else 'off'})"
+        case = f"{prefix}{path} ({delivery}, {theme}, JS {'on' if js else 'off'})"
         # A CSR shell has no server HTML: without JS only its colours show.
-        assert (probe["nodes"] > 0) == (server_html or js), f"{case}: {probe['nodes']} serge widgets"
-        assert probe["prerendered"] == (server_html and not js), f"{case}: prerendered={probe['prerendered']}"
+        assert (probe["nodes"] > 0) == (delivery != "shell" or js), f"{case}: {probe['nodes']} serge widgets"
+        assert probe["prerendered"] == (delivery == "hydrate" and not js), f"{case}: prerendered={probe['prerendered']}"
         assert probe["sheetFirst"] and probe["sheetMedia"] in ("", "all"), f"{case}: serge.css is not a blocking head link"
         assert probe["background"] == colours["background"], f"{case}: body {probe['background']}"
         assert probe["text"] == colours["text"], f"{case}: text {probe['text']}"
@@ -243,10 +256,10 @@ def check(chrome, base, path, theme, js, shots, server_html=True):
         if js:
             frames = evaluate(chrome, session, "window.__frames")
             assert frames and set(frames) == {colours["background"]}, f"{case}: body colours by frame {set(frames)}"
-        name = path.strip("/").removesuffix(".html").replace("/", "-") or "home"
+        name = prefix + (path.strip("/").removesuffix(".html").replace("/", "-") or "home")
         screenshot(chrome, session, shots, f"{name}-{theme}-{'js' if js else 'nojs'}")
         print(f"ok  {case}: {probe['background']}, {probe['scrollWidth']}px wide")
-        if js:
+        if js and nav:
             follow_nav(chrome, session, theme, shots)
     finally:
         chrome.send("Target.closeTarget", {"targetId": target})
@@ -262,11 +275,54 @@ class Files(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def build(out):
+@functools.cache
+def cli():
     meta = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT))
-    cli = Path(meta["target_directory"]) / "debug" / "hyve-serge"
     subprocess.run(["cargo", "build", "--locked", "-p", "serge-cli"], cwd=ROOT, check=True)
-    subprocess.run([cli, "build", "--debug", "-p", "serge-playground", "--out", out], cwd=ROOT, check=True)
+    return Path(meta["target_directory"]) / "debug" / "hyve-serge"
+
+
+def build(out):
+    subprocess.run([cli(), "build", "--debug", "-p", "serge-playground", "--out", out], cwd=ROOT, check=True)
+
+
+def build_site(scratch):
+    """The site fixture's static export folder (docs/03-adapters-and-pipeline.md §3.6)."""
+    site = scratch / "site-folder"
+    subprocess.run([cli(), "build", "--debug", "-p", "serge-site", "--out", scratch / "site-bundle",
+                    "--site-out", site], cwd=ROOT, check=True)
+    return site
+
+
+def serve(handler):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def check_site(chrome, site, shots):
+    """Every page of the static export, served as a Pages-like host serves it
+    (`/docs` is `docs.html`). Its static pages load no wasm."""
+    server, base = serve(pages_handler(site))
+    try:
+        files = sorted(site.rglob("*.html"))
+        assert files, f"no pages in {site}"
+        hydrated = []
+        for file in files:
+            path = "/" + file.relative_to(site).as_posix().removesuffix(".html")
+            path = path.removesuffix("index")
+            delivery = kind(file.read_text())
+            if delivery == "hydrate":
+                hydrated.append(path)
+            for theme in THEMES:
+                check(chrome, base, path, theme, js=False, shots=shots, delivery=delivery, prefix="site")
+        assert any(kind(f.read_text()) == "static" for f in files), "the site has no static page"
+        for path in hydrated:
+            for theme in THEMES:
+                check(chrome, base, path, theme, js=True, shots=shots, nav=False, prefix="site")
+        return len(files)
+    finally:
+        server.shutdown()
 
 
 def main():
@@ -281,27 +337,27 @@ def main():
         if shots:
             shots.mkdir(parents=True, exist_ok=True)
 
-        handler = functools.partial(Files, directory=str(bundle))
+        site = Path(os.environ["SERGE_SITE_DIR"]) if os.environ.get("SERGE_SITE_DIR") else build_site(scratch)
+
         chrome = Chrome(scratch / "profile")
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        base = f"http://127.0.0.1:{server.server_address[1]}"
+        server, base = serve(functools.partial(Files, directory=str(bundle)))
         try:
             for page in pages:
                 path = "/" + page.relative_to(bundle).as_posix()
                 path = path.removesuffix("index.html")
-                server_html = "data-serge-prerendered" in page.read_text()
                 for theme in THEMES:
-                    check(chrome, base, path, theme, js=False, shots=shots, server_html=server_html)
+                    check(chrome, base, path, theme, js=False, shots=shots, delivery=kind(page.read_text()))
             # The home page also hydrates: the colours stay, frame by frame,
             # and every screen it links to fits the phone.
             for theme in THEMES:
                 check(chrome, base, "/", theme, js=True, shots=shots)
+            site_pages = check_site(chrome, site, shots)
         finally:
             server.shutdown()
             chrome.close()
-        print(f"{len(pages)} pages follow the OS theme without JS and do not scroll sideways at 375px;"
-              " the home page keeps its colours from the first frame through hydration.")
+        print(f"{len(pages)} playground pages and {site_pages} pages of the static site export follow the OS"
+              " theme without JS and do not scroll sideways at 375px; hydrated pages keep their colours"
+              " from the first frame.")
 
 
 if __name__ == "__main__":

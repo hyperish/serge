@@ -445,7 +445,14 @@ impl Ui {
                 if let Some(to) = href {
                     let v = self.shared.tree.borrow().node(id).map(|n| n.view.clone());
                     if let Some(v) = v {
-                        v.run(|| serge_core::navigate(&to));
+                        // `http`/`https` in the OS's browser, app paths in
+                        // the router (`docs/03-adapters-and-pipeline.md`
+                        // §1.1, 링크 활성화).
+                        if serge_core::is_web_url(&to) {
+                            serge_core::open_url(&to);
+                        } else {
+                            v.run(|| serge_core::navigate(&to));
+                        }
                     }
                 }
             }
@@ -634,6 +641,7 @@ impl Ui {
 pub struct Headless {
     ui: Ui,
     exec: LocalExecutor,
+    opened: Rc<std::cell::RefCell<Vec<String>>>,
 }
 
 impl std::fmt::Debug for Headless {
@@ -670,9 +678,13 @@ impl Headless {
     ) -> Headless {
         let exec = LocalExecutor::new(|| {});
         serge_core::install_executor(Rc::new(exec.clone()));
+        // URLs the app opens outside itself are recorded, not opened.
+        let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = opened.clone();
+        serge_core::set_url_opener(Rc::new(move |url| record.borrow_mut().push(url.to_owned())));
         let ui = Ui::mount(scope, theme, Rc::new(|| {}), root);
         ui.resize(width, height);
-        let h = Headless { ui, exec };
+        let h = Headless { ui, exec, opened };
         h.settle();
         h
     }
@@ -680,6 +692,12 @@ impl Headless {
     /// The runtime.
     pub fn ui(&self) -> &Ui {
         &self.ui
+    }
+
+    /// The `http`/`https` URLs the app asked to open in the OS's browser
+    /// (a native window opens them; `Headless` only records them).
+    pub fn opened_urls(&self) -> Vec<String> {
+        self.opened.borrow().clone()
     }
 
     /// Polls ready tasks and produces a frame (layout and paint).
