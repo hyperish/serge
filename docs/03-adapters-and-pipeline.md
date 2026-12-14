@@ -312,9 +312,10 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 - not-found 라우트도 전달 방식(§3.2)을 가지며, 사이트에서는 `static`입니다.
 - orbic이 맞는 라우트가 없을 때 이 페이지를 404 본문으로 쓰는 것은 orbic 쪽 후속입니다.
 
-**지금 코드 (41dea66)**:
-- 프로덕션 빌드는 `web/` 아래의 `.html`을 버리고(`index.html`은 셸로 씀, `crates/serge-web-dev/src/production.rs:426`), 나머지는 해시된 `/assets/<sha256>/<이름>`으로만 싣습니다(같은 파일 164-203, 433-435). 원래 주소의 사본은 디버그 빌드에만 남깁니다(같은 파일 465-470). 그래서 개발 서버에서 되던 `/robots.txt` 같은 고정 주소(`crates/serge-web-dev/src/server.rs:301-312`)가 release에는 없습니다.
-- 라우터는 맞는 라우트가 없으면 `No screen for {path}` 문자열을 그리고(`crates/serge-router/src/lib.rs:562-565`), not-found 라우트를 둘 API가 없습니다.
+**지금 코드 (2026-12-14)**:
+- `public/`은 위대로입니다. 개발 빌드는 `web/`을 복사한 뒤 `public/`을 같은 상대 경로로 번들 폴더에 써서 개발 서버가 그 주소로 서빙하고, 프로덕션 빌드는 해시하지 않은 바이트를 번들 루트에 `0644`로 씁니다(`crates/serge-web-dev/src/public.rs`, `bundle.rs`, `production.rs`). `index.html`·`404.html`·`serge-bundle.json`·`sitemap.xml`·`_headers`·`_redirects`, `assets/`·`pages/` 아래, 라우트 HTML(`/about`의 `about.html`과 `about/index.html`), 그리고 `web/`의 파일이나 `wasm-bindgen`이 쓰는 `app.js`·`app_bg.wasm`과 주소가 겹치면 개발 빌드와 프로덕션 빌드가 모두 그 파일을 적고 실패합니다. 심볼릭 링크도 거부합니다. 41dea66에서는 프로덕션 빌드가 `web/`의 `.html`을 버리고 나머지를 해시된 `/assets/<sha256>/<이름>`으로만 실었고(원래 주소의 사본은 디버그 빌드에만), 개발 서버에서 되던 고정 주소가 release에 없었습니다.
+- not-found 라우트는 `SergeApp::not_found(..)`이고(`01-dx-and-dsl.md` 앱 루트), 클라이언트 라우터가 맞는 라우트가 없는 주소에 그것을 그립니다. 없으면 serge의 "Page not found"를 그립니다(`crates/serge-router/src/lib.rs`, 41dea66에서는 `No screen for {path}`). `static`이 아닐 때만 클라이언트가 그린다는 조건과 상태 404의 렌더(export v2, `404.html`)는 §3.2·§3.3·§3.6과 함께 구현합니다.
+- 시험: 번들 루트와 개발 서버의 `/.well-known/security.txt`(`apps/serge-cli/tests/site.rs`, 사이트 fixture `apps/serge-site`), 겹치는 주소와 심볼릭 링크(`public.rs`의 단위 시험), 네이티브와 헤드리스 Chrome의 not-found 화면(`crates/serge/tests/app.rs`, `web.rs`).
 - orbic `SergeHost`는 맞는 라우트가 없으면 HTML 페이지 없이 `route_not_found` 오류를 냅니다(orbic 693e6b1, `crates/orbic-adapter-serge/src/lib.rs:336-338`).
 
 <a id="static-export"></a>

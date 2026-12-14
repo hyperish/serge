@@ -73,7 +73,7 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy -p serge-native-sys --all-features --all-targets --locked -- -D warnings
           cargo clippy -p serge-playground --features server --all-targets --locked -- -D warnings
-          cargo clippy -p serge -p serge-web-dom -p serge-adapter-client -p serge-playground --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+          cargo clippy -p serge -p serge-web-dom -p serge-adapter-client -p serge-playground -p serge-site --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
       # GPU checks fail instead of skipping when no adapter is found.
       - name: Run tests
         run: cargo test --workspace --locked
@@ -116,7 +116,7 @@ jobs:
           cargo metadata --manifest-path ../hyve/Cargo.toml --no-deps --format-version 1 \
             | jq -r '"[patch.crates-io]", (.packages[] | select(.publish == null) | "\(.name) = { path = \"\(.manifest_path | rtrimstr("/Cargo.toml"))\" }")' \
             > "$RUNNER_TEMP/siblings.toml"
-          cargo package --workspace --exclude serge-playground --config "$RUNNER_TEMP/siblings.toml"
+          cargo package --workspace --exclude serge-playground --exclude serge-site --config "$RUNNER_TEMP/siblings.toml"
 
   browser:
     name: Web target in headless Chrome

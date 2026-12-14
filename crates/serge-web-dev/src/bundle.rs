@@ -140,8 +140,24 @@ pub(crate) fn build_wasm(
 
     // 3. The page and assets: the app's `web/` folder wins.
     let web = package.dir.join("web");
+    let public = crate::public::files(package)?;
+    crate::public::check(&public, [])?;
+    crate::public::check_web(&public, &web)?;
     if web.is_dir() {
         copy_dir(&web, &dir).map_err(|e| Error::new(format!("copying {}: {e}", web.display())))?;
+    }
+    // 4. `public/` at its own addresses, for the dev server (a production
+    // build writes them itself, unhashed, next to its pages).
+    if build_id.is_none() {
+        for (name, bytes) in &public {
+            let path = dir.join(name);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| Error::new(format!("{}: {e}", parent.display())))?;
+            }
+            std::fs::write(&path, bytes)
+                .map_err(|e| Error::new(format!("writing {}: {e}", path.display())))?;
+        }
     }
     if !web.join("index.html").is_file() {
         std::fs::write(

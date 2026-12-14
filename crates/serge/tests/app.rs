@@ -289,3 +289,41 @@ fn a_root_only_app_draws_every_path() {
     let _h = Headless::with_scope(app.scope.clone(), 200.0, 200.0, || app.element());
     assert!(router.draws("/") && router.draws("/anything/at/all"));
 }
+
+#[component]
+pub fn Missing() -> Element {
+    ui! { Text { "Nothing at this address" } }
+}
+
+/// The not-found screen (`docs/03-adapters-and-pipeline.md` §3.5): the
+/// router draws it for an address no route matches; without one, serge's
+/// own "Page not found". Neither counts as drawing the address.
+#[test]
+fn unknown_addresses_get_the_not_found_screen() {
+    let app = SergeApp::new()
+        .start_path("/nowhere")
+        .feature(feature().route("/", LinkHome).route("/about", About))
+        .not_found(Missing)
+        .assemble()
+        .expect("valid app");
+    assert!(app.has_not_found());
+    let router = app.router();
+    let h = Headless::with_scope(app.scope.clone(), 480.0, 480.0, || app.element());
+    assert!(h.shows("Nothing at this address"), "{:?}", h.texts());
+    assert!(!router.draws("/nowhere"));
+    navigate("/about");
+    h.settle();
+    assert!(h.shows("About us"), "{:?}", h.texts());
+    navigate("/about/more");
+    h.settle();
+    assert!(h.shows("Nothing at this address"), "{:?}", h.texts());
+
+    let plain = SergeApp::new()
+        .start_path("/nowhere")
+        .feature(feature().route("/", LinkHome))
+        .assemble()
+        .expect("valid app");
+    assert!(!plain.has_not_found());
+    let h = Headless::with_scope(plain.scope.clone(), 480.0, 480.0, || plain.element());
+    assert_eq!(h.texts(), ["Page not found"]);
+}
