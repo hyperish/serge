@@ -157,6 +157,11 @@ fn one_run_exports_every_listed_path_and_the_not_found_page() {
             .contains(r#"<meta name="robots" content="noindex">"#)
     );
     assert_eq!(missing.canonical, None);
+    // The app's `serge.css`, which the builder links from every page.
+    assert_eq!(
+        result.stylesheet.as_deref(),
+        Some(serge::stylesheet(&serge::Palette::DEFAULT).as_str())
+    );
 }
 
 #[test]

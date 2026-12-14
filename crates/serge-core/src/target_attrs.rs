@@ -33,8 +33,27 @@ pub mod web {
 
 /// `native::name: value` in `ui!`: attributes of native targets.
 pub mod native {
-    use crate::builder::Lit;
+    use crate::builder::{Const, Lit};
     use crate::element::Cursor;
+
+    /// A value fixed where it is written: a path (`native::pointer`,
+    /// `pointer` after a `use`) or a literal, never an expression.
+    pub trait Fixed<T> {
+        /// The value.
+        fn fixed(self) -> T;
+    }
+
+    impl<T> Fixed<T> for Lit<T> {
+        fn fixed(self) -> T {
+            self.0
+        }
+    }
+
+    impl<T> Fixed<T> for Const<T> {
+        fn fixed(self) -> T {
+            self.0
+        }
+    }
 
     /// A native attribute.
     pub enum NativeAttr {
@@ -43,8 +62,8 @@ pub mod native {
     }
 
     /// `native::cursor: pointer` (`default`, `pointer`, `text`).
-    pub fn cursor(v: Lit<Cursor>) -> NativeAttr {
-        NativeAttr::Cursor(v.0)
+    pub fn cursor(v: impl Fixed<Cursor>) -> NativeAttr {
+        NativeAttr::Cursor(v.fixed())
     }
 
     /// Cursor names for `native::cursor`.

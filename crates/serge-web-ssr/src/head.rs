@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use hyve::Scope;
-use serge_core::{Element, HeadSink, HeadSpec, Icon, style::Theme};
+use serge_core::{Element, HeadSink, HeadSpec, Icon};
 
 use crate::render::{escape_html, render_element};
 
@@ -197,11 +197,7 @@ fn join(origin: &str, path: &str) -> String {
 }
 
 /// Renders a page like [`render_element`] and collects its `Head` nodes.
-pub fn render_page(
-    scope: &Scope,
-    theme: &Theme,
-    make: impl FnOnce() -> Element,
-) -> (String, PageHead) {
+pub fn render_page(scope: &Scope, make: impl FnOnce() -> Element) -> (String, PageHead) {
     let collector = Rc::new(Collector::default());
     let previous = serge_core::set_head_sink(Some(collector.clone()));
     // Put the previous sink back even if the render panics.
@@ -212,7 +208,7 @@ pub fn render_page(
         }
     }
     let restore = Restore(Some(previous));
-    let html = render_element(scope, theme, make);
+    let html = render_element(scope, make);
     drop(restore);
     let heads = collector.0.borrow();
     (html, PageHead::merge(heads.iter().map(|h| &**h)))
@@ -329,7 +325,7 @@ mod tests {
             });
             Element::fragment(vec![layout, page])
         };
-        let (_, head) = render_page(&Scope::root(), &Theme::LIGHT, make);
+        let (_, head) = render_page(&Scope::root(), make);
         assert_eq!(head.title.as_deref(), Some("Page"));
         assert_eq!(head.description.as_deref(), Some("All"));
         // The sink is put back: a Head outside a render reports nowhere.

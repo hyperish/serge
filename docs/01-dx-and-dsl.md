@@ -69,9 +69,10 @@
 - **프로퍼티 값**: 리터럴, 단위 리터럴(`16px`, `1.5rem`, `50%`), 경로, 필드 접근, 부호 반전, 범위, 튜플·배열은 한 번 평가하는 고정 값이고, 그 밖의 식은 읽은 시그널이 바뀌면 다시 평가합니다. `{expr[:spec]}`가 든 문자열 리터럴은 다시 평가하는 `format!`입니다. 접미사 없는 숫자 리터럴은 프로퍼티의 타입을 따릅니다(`font_weight: 700`은 `u16`, `grow: 1.0`은 `f32`). `em` 단위는 없습니다. 고정 값 중 소스에 적힌 리터럴만으로 된 값(`16px`, `"Save"`, `true`, `0.0..=1.0`)은 그 자리에서 만든 모든 위젯에 같으므로 웹 타깃의 템플릿에 들어가고, 한 마디 경로와 필드 접근(`padding: gap`, `gap: store.gap`)은 지역 변수를 가리킬 수 있어 위젯마다 다를 수 있으므로 복제본마다 적용합니다.
   - **여러 마디 경로 (제안, 2026-12-08)**: `ThemeColor::Muted`, `Align::Center`처럼 마디가 둘 이상인 경로는 지역 변수일 수 없고 열거형 변형이나 상수 같은 항목을 가리키므로, 그 자리의 모든 위젯에 같습니다. 그래서 아래 "테마 색"의 `var()` 출력이 들어오면 리터럴처럼 템플릿에 굽습니다. 토큰을 테마마다 다른 구체 색으로 푸는 동안에는 구운 값이 한 테마에 묶이므로, 그 전에는 이 규칙을 바꾸지 않습니다.
     - 제네릭 컴포넌트 안의 `T::X`는 단형화마다 값이 다를 수 있는데 템플릿은 자리마다 하나이므로 굽지 않아야 합니다. 매크로가 이것을 가려내는 방법은 구현 때 정합니다.
+      - **구현 (제안, 2026-12-14)**: 매크로는 `T`가 제네릭 인자인지 알 수 없어(타입은 매크로 뒤에 정해짐) `T::X`도 굽습니다. 대신 웹 타깃이 템플릿을 만들 때 구운 값을 자리마다 기억하고, 복제본마다 그 값과 자기 값을 비교해 다른 것만 적용합니다(`crates/serge-web-dom/src/lib.rs`의 `Baked`). 비교는 DOM 작업 없이 값끼리 하므로 싸고, 단형화가 달라도 위젯마다 맞는 값이 나옵니다. `Self::X`, `<T as Tr>::X`, 제네릭 인자가 붙은 경로(`Foo::<T>::X`)는 매크로가 알아보므로 굽지 않습니다.
     - 호출(`ThemeColor::Primary.with_alpha(0.1)`)은 "그 밖의 식"이라 굽지 않습니다. 자주 쓰는 옅은 색은 `const TINT: StyleColor = ThemeColor::Primary.with_alpha(0.1);`처럼 항목으로 두고, `background: theme::TINT`처럼 여러 마디 경로로 쓰면 템플릿에 들어갑니다. 한 마디(`background: TINT`)로 쓰면 지금처럼 복제본마다 적용합니다.
     - 매크로 호출 `asset!(..)`은 컴파일 때 정해지는 값이므로 고정 값으로 다루고 굽습니다(아래 "콘텐츠 위젯과 head". 매크로의 이름은 `04-open-questions.md` #7).
-    - 지금 코드는 리터럴만 굽고(`Const`), 경로는 마디 수와 상관없이 복제본마다 적용합니다(`Lit`, `crates/serge-macros/src/ui.rs:694-695`, `:719-734`). 매크로 호출은 다시 평가하는 식이 됩니다(`:696`).
+    - **지금 코드 (M2, 2026-12-14)**: 리터럴과 여러 마디 경로를 굽고(`Const`, `crates/serge-macros/src/ui.rs`의 `is_item_path`), 한 마디 경로와 필드 접근은 복제본마다 적용합니다(`Lit`). `native::cursor`는 둘 다 받습니다. 매크로 호출(`asset!` 포함)은 아직 다시 평가하는 식입니다(M3에서 `asset!`과 함께 바꿈).
 - **정렬 값**: `align`·`justify`는 `Align::Center`처럼 씁니다. prelude는 문서 예시의 `v_stack`·`h_stack`만 소문자 상수로 내보냅니다(`start`·`end` 같은 소문자 상수는 그 prelude를 쓰는 파일의 `let start = ..`를 상수 패턴으로 바꿔 버림).
 - **사용자 컴포넌트**: `#[component]`는 함수를 그대로 두고 같은 이름의 타입 상태(typestate) 빌더를 만듭니다. 필수 프로퍼티·이벤트가 빠지면 그 이름을 적은 컴파일 오류입니다. 컴포넌트 호출은 영역이라 프로퍼티 식이 읽은 시그널이 바뀌면 다시 만들어지고(지역 상태는 사라짐), 본문은 추적하지 않습니다.
 - **키 있는 목록**: 같은 키의 항목은 값이 같으면 뷰를 유지한 채 옮기고, 값이 바뀌면 그 항목만 다시 만듭니다(항목 타입은 `Clone + PartialEq`). 같은 키가 두 번 나오면 서로 다른 항목으로 다룹니다.
@@ -83,26 +84,30 @@
 
 ### 테마 색 (제안, 2026-12-08)
 
-화면은 테마의 색을 역할 이름으로 씁니다. 웹 출력은 테마와 무관하고, 어느 색을 쓸지는 브라우저가 CSS 변수로 정합니다. 아래는 목표 설계이며 아직 구현하지 않았습니다([`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)의 M2). 결정 기록은 `04-open-questions.md`의 "스타일 모델"에 있습니다.
+화면은 테마의 색을 역할 이름으로 씁니다. 웹 출력은 테마와 무관하고, 어느 색을 쓸지는 브라우저가 CSS 변수로 정합니다. [`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)의 M2에서 구현했습니다(2026-12-14, 아래 "지금 코드"). 결정 기록은 `04-open-questions.md`의 "스타일 모델"에 있습니다.
 
 - **값**: `color`·`background`·`border_color`는 `StyleColor`를 받습니다. 고정 색(`Color::hex(0x1f6feb)`, `Color::rgb(..)`, 앱의 `const` 색), 테마 색(`ThemeColor::Muted`), 옅은 테마 색(`ThemeColor::Primary.with_alpha(0.1)`)이 모두 이 값이 됩니다. 그래서 지금 쓰는 `Color::hex(..)`는 고치지 않아도 컴파일됩니다. prelude가 `ThemeColor`와 `StyleColor`를 내보냅니다.
 - **역할**: `ThemeColor`는 13개입니다. `Background`(페이지 바탕), `Surface`(카드·입력 바탕), `SurfaceSubtle`(사이드바·표 머리 같은 옅은 면), `Text`(본문), `Muted`(보조 글자, 자리표시자), `Primary`(강조: 버튼, 링크), `OnPrimary`(강조 위의 글자), `Border`(테두리, 트랙), `Focus`(포커스 고리), `Danger`, `Success`, `Warning`, `CodeBackground`(코드 블록 바탕). CSS 변수 이름은 `--serge-` 뒤에 kebab-case로 붙입니다(`--serge-surface-subtle`, `--serge-on-primary`). `Theme`에도 같은 필드가 생깁니다.
-- **웹**: 테마 색은 `var(--serge-muted)`로, 옅은 색은 `color-mix(in srgb, var(--serge-primary) 10%, transparent)`로 나갑니다.
+- **웹**: 테마 색은 `var(--serge-muted)`로, 옅은 색은 `color-mix(in srgb, var(--serge-primary) 10%, transparent)`로 나갑니다. 투명도는 정수 퍼센트로 담아(`with_alpha(0.1)`은 10%) 웹과 네이티브가 같은 값을 씁니다(구현 세부, 2026-12-14).
   - 위젯 기본 스타일은 kind 클래스(`.serge-text` 등)의 규칙이 되고, 노드의 inline style에는 `ui!`에서 덮어쓴 속성만 씁니다.
   - 변수 블록(라이트, `@media (prefers-color-scheme: dark)`, `[data-theme]` 덮어쓰기)과 기본 CSS는 빌드 때 해시한 `serge.css`로 만들어 head에 링크합니다. wasm이 주입하는 것은 그 파일이 없을 때의 대비책으로만 남습니다.
   - 그래서 SSR과 CSR이 테마와 상관없이 같은 바이트를 내고, JS 없는 정적 페이지도 OS의 라이트·다크를 따르며, 처음 그릴 때 깜빡이지 않습니다.
 - **네이티브**: 장면을 모을 때 창의 테마로 토큰을 구체 색으로 풉니다. 그래서 테마가 바뀌면 다시 그리기만 하면 됩니다. 테스트에서는 웹이 `serge::testing::mount_with_theme(..)`, 네이티브가 `Headless::with_theme(..)`로 테마를 정합니다.
-- **앱 팔레트**: 앱은 두 테마의 값을 자기 브랜드 색으로 정할 수 있고, 빌드가 짝을 이루는 색(본문과 바탕, 강조 위의 글자와 강조 등)의 대비가 WCAG AA를 넘는지 확인합니다. 정하는 API는 구현 때 정합니다.
+- **앱 팔레트**: 앱은 두 테마의 값을 자기 브랜드 색으로 정할 수 있고, 빌드가 짝을 이루는 색(본문과 바탕, 강조 위의 글자와 강조 등)의 대비가 WCAG AA를 넘는지 확인합니다.
+  - **API (구현 세부, 2026-12-14)**: `SergeApp::palette(Palette { light, dark })`입니다. 바꿀 역할만 적고 나머지는 기본 테마에서 가져옵니다(`Theme { primary: Color::hex(0x2f5bd3), ..Theme::LIGHT }`). 웹의 `serge.css`, 네이티브 창, 헤드리스 테스트가 모두 이 값을 씁니다.
+  - **검사**: 짝은 `serge::CONTRAST_PAIRS`의 18개입니다. 본문·보조·강조·상태 색(`Danger`·`Success`·`Warning`)의 글자가 바탕(`Background`·`Surface`, 본문은 `SurfaceSubtle`·`CodeBackground`도)에 4.5:1, 강조 위의 글자(`OnPrimary`/`Primary`)가 4.5:1, 포커스 고리가 3:1(WCAG 2.1의 1.4.3과 1.4.11)입니다. 테두리는 선만으로 영역을 가르지 않으므로 검사하지 않습니다. 프로덕션 빌드는 앱의 export 결과에서 `serge.css`를 받는데(`03-adapters-and-pipeline.md` §3.3의 `stylesheet`), 이때 대비가 모자란 짝을 모두 적고 빌드가 실패합니다. 앱은 `Palette::contrast_issues()`로 테스트에서도 확인할 수 있습니다.
+  - 기본 팔레트도 이 검사를 지납니다. 그래서 라이트 `Muted`를 `#6b7280`(바탕 위 4.43:1)에서 `#636a78`(4.98:1)로 바꿨습니다.
 - **범위 밖**: 실행 중 테마를 바꾸는 토글 UI와 웹 폰트는 다음 단계입니다. `Canvas`의 `paint`는 `PaintCtx`가 테마를 모르므로 고정 색으로 그립니다.
 - **호환성**: 색 프로퍼티의 값 타입과 공개된 `StyleProp`의 값이 `Color`에서 `StyleColor`로 바뀌므로 깨지는 변경입니다. 공개(M5) 전에 내는 릴리스에 들어가며, 그 버전은 아직 정하지 않았습니다(`04-open-questions.md` #6).
 - **검토하고 고르지 않은 방식**:
   - 토큰을 마운트의 테마로 구체 색으로 풀고 하이드레이션 때 다시 칠하기(2026-12-07 시제품, 커밋하지 않음): SSG는 한 테마로만 그릴 수 있어, JS가 없거나 wasm이 뜨기 전에는 다크 OS에서도 라이트 페이지가 보이고 뜬 뒤에 바뀝니다. 노드마다 해석한 스타일을 붙이는 크기 문제도 남습니다. 그 시제품은 `var()`를 "고르지 않은 방식"으로 적었는데, 이유였던 "테마를 마운트 때 한 번만 고름", "셸에 변수가 없음", "옅은 색에 `color-mix()`가 필요함"은 위의 `serge.css`와 `color-mix()`로 없어집니다. 시제품에서는 타입 계층(`ThemeColor`·`StyleColor`, 프로퍼티 시그니처, prelude, `mount_with_theme`, `Headless::with_theme`)만 가져옵니다(확정, 2026-12-08).
   - 소문자 상수(`color: muted`): `text`·`primary`·`border`는 흔한 변수 이름이라, prelude에 넣으면 그 prelude를 쓰는 파일의 `let text = ..`가 상수 패턴이 됩니다(위 "정렬 값").
   - `Color`가 테마 색도 담게 바꾸기: `Color`는 `PaintCtx`와 장면 프리미티브가 쓰는 구체 RGBA라, 바꾸면 렌더러 전체가 테마를 알아야 합니다.
-- **지금 (41dea66)**: 위의 어느 것도 없습니다.
-  - `Color`는 고정 RGBA이고(`crates/serge-style/src/lib.rs:9-19`), 색 프로퍼티는 `Color`만 받습니다(`crates/serge-core/src/widgets.rs:70`, `:74`, `:86`).
-  - 테마 토큰은 `Theme`의 필드 7개(background, surface, text, muted, primary, on_primary, border)뿐이고 `ui!`에서 쓸 수 없습니다(`crates/serge-style/src/lib.rs:380-395`).
-  - 노드마다 해석한 inline style이 붙습니다(`Style::to_css`, `crates/serge-style/src/lib.rs:326-374`). SSG는 언제나 `Theme::LIGHT`로 그리고(`crates/serge/src/lib.rs:272`), 웹은 마운트 때 테마를 한 번 고르며(`crates/serge-web-dom/src/lib.rs:15-16`, `:75-80`), 기본 CSS는 wasm이 실행될 때 주입합니다(`crates/serge-web-dom/src/lib.rs:42-102`).
+- **지금 코드 (M2, 2026-12-14)**:
+  - `ThemeColor`(역할 13개)·`StyleColor`·`Theme`(같은 13개 필드)·`Palette`는 `crates/serge-style/src/theme.rs`에 있고, prelude가 `ThemeColor`·`StyleColor`와 크기 단계 `scale`을 내보냅니다(`crates/serge/src/lib.rs`).
+  - 위젯 기본 스타일은 테마와 무관한 속성 목록(`Kind::base_props`, `crates/serge-core/src/element.rs`)이고, 웹에서는 `serge.css`의 kind 규칙, 네이티브에서는 해석한 `Style`의 시작값이 됩니다. 노드의 inline `style`에는 `ui!`에서 정한 속성만 들어갑니다(`Widget::style_css`).
+  - `serge::testing::mount_with_theme`은 컨테이너에 그 테마의 변수를 두고(안쪽 마크업은 그대로), `Headless::with_theme`은 장면을 그 테마로 풉니다. 브라우저 테스트는 서버 렌더의 바이트(`crates/serge/tests/fixtures/parity.html`)와 기본·라이트·다크 마운트의 `innerHTML`이 같고, 하이드레이션이 `style`을 쓰지 않음을 봅니다(`crates/serge/tests/web.rs`, `crates/serge/tests/ssr.rs`).
+  - 실행 중 테마 토글 UI와 웹 폰트는 없습니다(위 "범위 밖").
 
 ### 콘텐츠 위젯과 head (제안, 2026-12-08)
 
