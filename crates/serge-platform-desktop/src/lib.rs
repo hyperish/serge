@@ -18,7 +18,7 @@ use serge_native::{Backend, Key, LocalExecutor, Ui, choose_backend, requested_ba
 use serge_native_cpu::{CpuRenderer, Frame};
 use serge_native_gpu::GpuSurface;
 pub use serge_native_gpu::viewport;
-use serge_style::Theme;
+use serge_style::Palette;
 use winit::application::ApplicationHandler;
 #[cfg(not(target_os = "ios"))]
 use winit::dpi::LogicalSize;
@@ -54,6 +54,9 @@ pub struct WindowOptions {
     pub width: f32,
     /// Initial height in logical pixels.
     pub height: f32,
+    /// The light and dark theme colors; the window draws in the one the OS
+    /// uses and follows it when it changes.
+    pub palette: Palette,
 }
 
 impl Default for WindowOptions {
@@ -62,6 +65,7 @@ impl Default for WindowOptions {
             title: "serge".into(),
             width: 960.0,
             height: 720.0,
+            palette: Palette::DEFAULT,
         }
     }
 }
@@ -568,10 +572,10 @@ impl<F: FnOnce() -> Element> App<F> {
                 return;
             }
         };
-        let theme = match window.theme() {
-            Some(winit::window::Theme::Dark) => Theme::DARK,
-            _ => Theme::LIGHT,
-        };
+        let theme = self
+            .options
+            .palette
+            .theme(window.theme() == Some(winit::window::Theme::Dark));
         self.scope.provide(NativeWindow {
             window: Arc::downgrade(&window),
             thread: std::thread::current().id(),
@@ -911,6 +915,13 @@ impl ApplicationHandler<Wake> for Desktop<'_> {
             return;
         }
         app.notify(NativeEvent::Window(&event));
+        // Theme roles are resolved when the scene is collected, so the new
+        // theme needs only a new frame.
+        if let WindowEvent::ThemeChanged(t) = &event
+            && let Some(w) = &app.win
+        {
+            w.ui.set_theme(app.options.palette.theme(*t == winit::window::Theme::Dark));
+        }
         if matches!(
             event,
             WindowEvent::Moved(_)

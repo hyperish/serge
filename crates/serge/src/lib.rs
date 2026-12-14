@@ -153,6 +153,7 @@ pub mod android {
         let app = app.assemble()?;
         let options = WindowOptions {
             title: app.title.clone(),
+            palette: app.palette,
             ..Default::default()
         };
         let scope = app.scope.clone();
@@ -214,6 +215,7 @@ impl Run for SergeApp {
             {
                 let options = serge_platform_desktop::WindowOptions {
                     title: app.title.clone(),
+                    palette: app.palette,
                     ..Default::default()
                 };
                 let scope = app.scope.clone();
@@ -358,7 +360,14 @@ pub fn hydrated<T: hyve::api::Wire + hyve::validate::Validate>(
     initial()
 }
 
-pub use serge_style::{Color, Layout, Length, Theme, pct, px, rem};
+pub use serge_style::{
+    Color, ContrastIssue, Layout, Length, Overflow, Palette, Position, StyleColor, Theme,
+    ThemeColor, pct, px, rem, scale,
+};
+
+/// `serge.css` of an app with `palette`: theme variables and widget styles
+/// for its pages (`docs/03-adapters-and-pipeline.md` §1.1).
+pub use serge_core::css::stylesheet;
 
 /// Testing without a window: the native runtime with simulated input
 /// (`Headless`).
@@ -381,7 +390,7 @@ pub mod testing {
 /// Testing in a browser: mount into an element and drive the real DOM.
 #[cfg(target_arch = "wasm32")]
 pub mod testing {
-    pub use serge_web_dom::{Mounted, mount, page_root};
+    pub use serge_web_dom::{Mounted, hydrate, mount, mount_with_theme, page_root};
 }
 
 /// Built-in widgets and their style properties.
@@ -409,7 +418,7 @@ pub mod prelude {
         navigate, px, sleep, spawn, ui,
     };
     pub use serge_core::{Head, Icon, native, web};
-    pub use serge_style::{Align, Layout};
+    pub use serge_style::{Align, Layout, Overflow, Position, StyleColor, ThemeColor, scale};
 }
 
 #[doc(hidden)]

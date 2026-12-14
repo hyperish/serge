@@ -1,10 +1,13 @@
 //! The HTML documents of a production build, made from the app shell
 //! (`docs/03-adapters-and-pipeline.md` §3.2, §3.4): a `static` page has no
 //! module script, a `hydrate` page keeps it and is marked prerendered, and
-//! both get the page's title and head.
+//! both get the page's title and head. Every document links `serge.css`
+//! from the shell ([`link_stylesheet`]), so a `static` page has the same
+//! styles and follows the OS theme without wasm.
 
 use std::collections::BTreeMap;
 
+use serge_core::css::STYLESHEET_ID;
 use serge_router::Delivery;
 use serge_web_ssr::escape_html;
 use serge_web_ssr::export::{ExportPage, ExportRoute};
@@ -24,7 +27,6 @@ pub(crate) fn document(
     page: &ExportPage,
     delivery: Delivery,
     listed: Option<&str>,
-    stylesheet: Option<&str>,
 ) -> Result<String, Error> {
     let mut html = set_title(shell, &page.title);
     if page.icon {
@@ -35,17 +37,6 @@ pub(crate) fn document(
     }
     if delivery == Delivery::Static {
         html = strip_module_scripts(&html);
-        // No wasm injects the base stylesheet into a static page, so it
-        // comes with the page. A hydrated page keeps the runtime's, which
-        // follows the OS theme.
-        if let Some(css) = stylesheet {
-            if css.contains("</") {
-                return Err(Error::new(
-                    "building production bundle: the app's stylesheet cannot sit in a <style> element",
-                ));
-            }
-            html = insert_head(&html, &format!("<style id=\"serge-style\">{css}</style>"));
-        }
         fill_root(&html, &page.html, false)
     } else {
         if let Some(listed) = listed {
@@ -53,6 +44,18 @@ pub(crate) fn document(
         }
         fill_root(&html, &page.html, true)
     }
+}
+
+/// The shell linking the app's `serge.css` at `url`. The runtime injects
+/// no copy into a page that has it (`serge-web-dom`).
+pub(crate) fn link_stylesheet(shell: &str, url: &str) -> String {
+    insert_head(
+        shell,
+        &format!(
+            "<link rel=\"stylesheet\" id=\"{STYLESHEET_ID}\" href=\"{}\">\n",
+            escape_html(url)
+        ),
+    )
 }
 
 /// The app shell for `csr` routes, with the listed paths if any.
@@ -195,10 +198,10 @@ mod tests {
         let shell = SHELL.replace("</head>", &format!("{EMPTY_ICON}\n</head>"));
         let mut p = page("Docs", "");
         p.head = "<link rel=\"icon\" href=\"/favicon.svg\">\n".into();
-        let plain = document(&shell, &page("Docs", ""), Delivery::Static, None, None).unwrap();
+        let plain = document(&shell, &page("Docs", ""), Delivery::Static, None).unwrap();
         assert!(plain.contains(EMPTY_ICON), "{plain}");
         p.icon = true;
-        let own = document(&shell, &p, Delivery::Static, None, None).unwrap();
+        let own = document(&shell, &p, Delivery::Static, None).unwrap();
         assert!(!own.contains(EMPTY_ICON), "{own}");
         assert!(
             own.contains("<link rel=\"icon\" href=\"/favicon.svg\">\n</head>"),
@@ -210,14 +213,11 @@ mod tests {
     #[test]
     fn static_pages_have_no_module_script_and_hydrate_pages_keep_it() {
         let p = page("A <b> & c", "<p>hi</p>");
-        let s = document(
-            SHELL,
-            &p,
-            Delivery::Static,
-            Some("<listed>"),
-            Some(":root {}"),
-        )
-        .unwrap();
+        let shell = link_stylesheet(SHELL, "/assets/123/serge.css");
+        let link =
+            "<link rel=\"stylesheet\" id=\"serge-style\" href=\"/assets/123/serge.css\">\n</head>";
+        assert!(shell.contains(link), "{shell}");
+        let s = document(&shell, &p, Delivery::Static, Some("<listed>")).unwrap();
         assert!(!s.contains("type=\"module\""), "{s}");
         assert!(
             !s.contains("<listed>") && !s.contains("data-serge-prerendered"),
@@ -232,25 +232,15 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("<div id=\"serge-root\"><p>hi</p></div>"), "{s}");
-        assert!(
-            s.contains("<style id=\"serge-style\">:root {}</style>"),
-            "{s}"
-        );
-        assert!(document(SHELL, &p, Delivery::Static, None, Some("</style>")).is_err());
-        let h = document(
-            SHELL,
-            &p,
-            Delivery::Hydrate,
-            Some("<listed>"),
-            Some(":root {}"),
-        )
-        .unwrap();
+        // Both keep the shell's link to `serge.css`.
+        assert!(s.contains(link), "{s}");
+        let h = document(&shell, &p, Delivery::Hydrate, Some("<listed>")).unwrap();
         assert!(
             h.contains("serge-bootstrap-0.mjs") && h.contains("<listed></head>"),
             "{h}"
         );
         assert!(h.contains("data-serge-prerendered><p>hi</p>"), "{h}");
-        assert!(!h.contains("serge-style"), "{h}");
+        assert!(h.contains("id=\"serge-style\""), "{h}");
     }
 
     #[test]

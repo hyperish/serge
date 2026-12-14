@@ -15,6 +15,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The name `serge.css` has among the bundle's assets
+/// (`/assets/<sha256>/serge.css`).
+const STYLESHEET: &str = "serge.css";
+
 fn failed(e: impl std::fmt::Display) -> Error {
     Error::new(format!("building production bundle: {e}"))
 }
@@ -231,6 +235,9 @@ struct Exported {
     assets: Vec<SergeAsset>,
     /// The not-found page's document (a static site's `404.html`).
     not_found: Option<String>,
+    /// The shell as the pages have it: linking `serge.css` when the app
+    /// gave one.
+    shell: String,
 }
 
 /// The bundle's routes, from the app's exporter
@@ -266,6 +273,7 @@ fn routes(
             result: None,
             assets: Vec::new(),
             not_found: None,
+            shell: shell.to_owned(),
         })
     };
     let Some(exporter) = crate::exporter::find(ws, package, opts, required)? else {
@@ -294,9 +302,19 @@ fn routes(
                 result: None,
                 assets: Vec::new(),
                 not_found: None,
+                shell: shell.to_owned(),
             })
         }
         Some(Answer::V2(result)) => {
+            // Every page links the app's `serge.css`, so it has its theme
+            // and widget styles before any script runs, and a `static` page
+            // has them with none (docs/03-adapters-and-pipeline.md §1.1).
+            let sheet = stylesheet_asset(&result, stage)?;
+            let shell = match &sheet {
+                Some(sheet) => pages::link_stylesheet(shell, &sheet.url),
+                None => shell.to_owned(),
+            };
+            let shell = shell.as_str();
             let listed = pages::listed_block(&result.routes);
             fs::write(
                 stage.join(&shell_file),
@@ -331,13 +349,7 @@ fn routes(
                         .find(|p| p.path.as_deref() == Some(path))
                         .ok_or_else(|| failed(format!("the app exported no page for {path}")))?;
                     let file = format!("pages/{id}/{}.html", out.len());
-                    let html = pages::document(
-                        shell,
-                        page,
-                        route.delivery,
-                        listed.as_deref(),
-                        result.stylesheet.as_deref(),
-                    )?;
+                    let html = pages::document(shell, page, route.delivery, listed.as_deref())?;
                     fs::write(stage.join(&file), html).map_err(failed)?;
                     out.push(SergeRoute::Ssg {
                         pattern: path.clone(),
@@ -345,7 +357,8 @@ fn routes(
                     });
                 }
             }
-            let assets = generated_assets(&result, generated.path(), stage)?;
+            let mut assets = generated_assets(&result, generated.path(), stage)?;
+            assets.extend(sheet);
             // Hydrated unless the app made it static: the client draws the
             // same not-found screen at any unknown address.
             let not_found = match result.pages.iter().find(|p| p.path.is_none()) {
@@ -354,13 +367,7 @@ fn routes(
                         Delivery::Static => Delivery::Static,
                         _ => Delivery::Hydrate,
                     };
-                    Some(pages::document(
-                        shell,
-                        page,
-                        delivery,
-                        listed.as_deref(),
-                        result.stylesheet.as_deref(),
-                    )?)
+                    Some(pages::document(shell, page, delivery, listed.as_deref())?)
                 }
                 None => None,
             };
@@ -369,9 +376,33 @@ fn routes(
                 result: Some(result),
                 assets,
                 not_found,
+                shell: shell.to_owned(),
             })
         }
     }
+}
+
+/// The app's `serge.css` from its v2 answer, written to the stage as a
+/// hashed asset. The app's own serge makes it, so its kind rules match the
+/// app's widgets whatever serge built this `hyve-serge`. An answer without
+/// one (and export v1) leaves the runtime to inject it.
+fn stylesheet_asset(result: &ExportResult, stage: &Path) -> Result<Option<SergeAsset>, Error> {
+    let Some(css) = result.stylesheet.as_deref().filter(|c| !c.is_empty()) else {
+        return Ok(None);
+    };
+    let bytes = css.as_bytes();
+    let sha256 = digest(bytes);
+    let file = format!("assets/{sha256}/{STYLESHEET}");
+    let path = stage.join(&file);
+    fs::create_dir_all(path.parent().unwrap()).map_err(failed)?;
+    fs::write(&path, bytes).map_err(failed)?;
+    Ok(Some(SergeAsset {
+        url: format!("/{file}"),
+        file,
+        media_type: media_type(STYLESHEET).into(),
+        bytes: bytes.len() as u64,
+        sha256,
+    }))
 }
 
 /// Export v1, for an app built against an older serge: SSG for the Cargo
@@ -570,9 +601,16 @@ pub fn build_production(
     if !shell.contains("</head>") {
         return Err(failed("index.html needs a head element"));
     }
+    // `color-scheme` lets the browser paint the OS's light or dark canvas
+    // before `serge.css` arrives.
+    let scheme = if shell.contains("name=\"color-scheme\"") {
+        ""
+    } else {
+        "<meta name=\"color-scheme\" content=\"light dark\">\n"
+    };
     shell = shell.replacen(
         "</head>",
-        &format!("<meta name=\"serge-build\" content=\"{id}\">\n</head>"),
+        &format!("{scheme}<meta name=\"serge-build\" content=\"{id}\">\n</head>"),
         1,
     );
     // `public/` goes to the root as it is (docs/03-adapters-and-pipeline.md
@@ -587,6 +625,7 @@ pub fn build_production(
         result: exported,
         assets: generated,
         not_found,
+        shell,
     } = routes(ws, package, opts, stage.path(), &shell, &id)?;
     // Checked before anything is written.
     crate::public::check(

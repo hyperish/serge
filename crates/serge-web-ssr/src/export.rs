@@ -73,9 +73,10 @@ pub struct ExportResult {
     /// Files the exporter wrote to the request's `assets_dir`.
     #[serde(default)]
     pub assets: Vec<ExportAsset>,
-    /// The stylesheet a `static` page carries in its `<head>`, since no
-    /// wasm injects it there: the app's own serge's, for the theme its
-    /// pages were drawn in (`serge_core::css`).
+    /// The app's `serge.css` (`serge_core::css::stylesheet` of its
+    /// palette), from its own serge so the kind rules match its widgets.
+    /// The builder ships it as a hashed asset and links it from every
+    /// page's `<head>`, `static` pages included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stylesheet: Option<String>,
 }

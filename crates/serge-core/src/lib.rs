@@ -10,6 +10,7 @@ pub mod head;
 mod nav;
 pub mod paint;
 mod route;
+pub mod shape;
 mod target_attrs;
 mod view;
 pub mod widgets;
@@ -25,6 +26,7 @@ pub use nav::{
 };
 pub use paint::{FontHandle, FrameSource, Glyph, PaintCmd, PaintCtx, Point, Rect, ScenePrimitive};
 pub use route::{FromView, RouteComponent, RouteParams};
+pub use shape::{Inner, Part, Shape};
 pub use target_attrs::{native, web};
 #[cfg(not(target_arch = "wasm32"))]
 pub use view::runtime;

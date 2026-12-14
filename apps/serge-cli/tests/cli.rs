@@ -90,6 +90,28 @@ fn builds_the_playground_for_the_browser() {
             .any(|r| r.pattern() == "/projects")
     );
     assert!(html.contains("data-serge-prerendered"));
+    // The app's serge.css is a hashed asset every page links in its head,
+    // so a page has its theme and widget styles without scripts.
+    let css = checked
+        .manifest
+        .assets
+        .iter()
+        .find(|a| a.url.ends_with("/serge.css"))
+        .expect("serge.css asset");
+    let link = format!(
+        r#"<link rel="stylesheet" id="serge-style" href="{}">"#,
+        css.url
+    );
+    let head = &html[..html.find("</head>").expect("head")];
+    assert!(head.contains(&link), "{html}");
+    assert!(head.contains(r#"<meta name="color-scheme" content="light dark">"#));
+    let sheet = String::from_utf8(checked.assets[&css.url].to_vec()).unwrap();
+    assert!(sheet.starts_with("/* serge.css"), "{sheet}");
+    assert!(sheet.contains("@media (prefers-color-scheme: dark)"));
+    assert!(sheet.contains(".serge-card {"));
+    // Server HTML carries no theme's resolved colors.
+    let root = &html[html.find("data-serge-prerendered").unwrap()..];
+    assert!(root.contains("var(--serge-muted)"), "{root}");
 
     // No `/favicon.ico` request (a 404 in the console) unless the app adds one.
     assert!(

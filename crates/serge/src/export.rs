@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use serge_router::{Assembled, Delivery, MemoryHistory, SergeApp};
-use serge_style::Theme;
+use serge_style::Palette;
 use serge_web_ssr::export::{
     self, ExportAsset, ExportPage, ExportRequest, ExportResult, canonical_url,
 };
@@ -32,7 +32,7 @@ pub(crate) fn run(app: Assembled, request: Option<&Path>, output: &Path) -> Resu
 fn v1(app: Assembled, path: Option<&str>, output: &Path) -> std::io::Result<()> {
     let result = if let Some(path) = path {
         let app = app.with_history(Rc::new(MemoryHistory::new(path)));
-        serge_web_ssr::render_element(&app.scope, &Theme::LIGHT, || app.element())
+        serge_web_ssr::render_element(&app.scope, || app.element())
     } else {
         let mut routes = app.routes().collect::<Vec<_>>();
         if app.has_root() && !routes.iter().any(|r| r.0 == "/") {
@@ -55,6 +55,7 @@ fn v2(app: Assembled, request: &Path, output: &Path) -> Result<(), String> {
         ));
     }
     let routes = export::plan(&app.route_info(), &request.ssg, &request.ssr)?;
+    let stylesheet = checked_stylesheet(&app.palette)?;
     let sink = request.assets_dir.as_ref().map(|dir| AssetSink {
         dir: PathBuf::from(dir),
         written: Vec::new(),
@@ -77,11 +78,26 @@ fn v2(app: Assembled, request: &Path, output: &Path) -> Result<(), String> {
         not_found: app.not_found_delivery().unwrap_or(Delivery::Static),
         pages,
         assets,
-        // The pages above are drawn in the light theme.
-        stylesheet: Some(serge_core::css::stylesheet(&Theme::LIGHT)),
+        stylesheet: Some(stylesheet),
     };
     let json = serde_json::to_vec(&result).map_err(|e| e.to_string())?;
     std::fs::write(output, json).map_err(|e| format!("{}: {e}", output.display()))
+}
+
+/// `serge.css` for `palette`, which the builder links from every page
+/// (`docs/03-adapters-and-pipeline.md` §1.1). A palette below WCAG AA
+/// fails the export with the pairs that fall short
+/// (`docs/01-dx-and-dsl.md` "앱 팔레트").
+pub(crate) fn checked_stylesheet(palette: &Palette) -> Result<String, String> {
+    let issues = palette.contrast_issues();
+    if !issues.is_empty() {
+        let list: Vec<_> = issues.iter().map(ToString::to_string).collect();
+        return Err(format!(
+            "the app's palette fails the WCAG AA contrast check:\n  {}",
+            list.join("\n  ")
+        ));
+    }
+    Ok(serge_core::css::stylesheet(palette))
 }
 
 /// One page: `path`, or the not-found page (`None`, status 404, noindex),
@@ -94,7 +110,7 @@ fn page(
     // The not-found page has no address of its own; its location reads
     // `/404`.
     app.set_history(Rc::new(MemoryHistory::new(path.unwrap_or("/404"))));
-    let (html, head) = serge_web_ssr::render_page(&app.scope, &Theme::LIGHT, || match path {
+    let (html, head) = serge_web_ssr::render_page(&app.scope, || match path {
         Some(_) => app.element(),
         None => app.not_found_element(),
     });
@@ -181,5 +197,30 @@ pub unsafe fn export_library(
             1
         }
         Err(_) => 2,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_stylesheet;
+    use serge_style::{Color, Palette, Theme};
+
+    #[test]
+    fn the_stylesheet_is_the_palettes_and_a_weak_palette_fails_the_export() {
+        let css = checked_stylesheet(&Palette::DEFAULT).unwrap();
+        assert!(css.starts_with(serge_core::css::STYLESHEET_HEADER));
+        let weak = Palette {
+            light: Theme {
+                muted: Color::hex(0xa0a4ab),
+                ..Theme::LIGHT
+            },
+            ..Palette::DEFAULT
+        };
+        let e = checked_stylesheet(&weak).unwrap_err();
+        assert!(
+            e.starts_with("the app's palette fails the WCAG AA contrast check:")
+                && e.contains("light theme: Muted on Background"),
+            "{e}"
+        );
     }
 }

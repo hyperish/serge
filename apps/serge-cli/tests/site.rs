@@ -153,13 +153,33 @@ fn static_pages_load_no_wasm_and_their_code_stays_out_of_it() {
     build(&out);
     let checked = serge_web_ssr::VerifiedBundle::open(&out, &["/v1"]).unwrap();
     let page = |path: &str| page(&checked, path);
+    // Every page links the app's `serge.css`, a hashed asset of the bundle,
+    // so a static page has the styles no wasm injects.
+    let sheet = checked
+        .manifest
+        .assets
+        .iter()
+        .find(|a| a.url.ends_with("/serge.css"))
+        .expect("serge.css in the bundle");
+    let css = String::from_utf8_lossy(&checked.assets[&sheet.url]);
+    assert!(
+        css.starts_with("/* serge.css: ")
+            && css.contains("@media (prefers-color-scheme: dark)")
+            && css.contains(".serge-link"),
+        "{css}"
+    );
+    let link = format!(
+        "<link rel=\"stylesheet\" id=\"serge-style\" href=\"{}\">",
+        sheet.url
+    );
     for path in ["/", "/docs", "/docs/install", "/docs/routing", "/about"] {
         let html = page(path);
         assert!(!html.contains("type=\"module\""), "{path}: {html}");
         assert!(!html.contains("data-serge-prerendered"), "{path}: {html}");
-        // The base stylesheet the runtime would inject comes with the page.
+        assert!(html.contains(&link), "{path}: {html}");
+        assert!(!html.contains("<style"), "{path}: {html}");
         assert!(
-            html.contains("<style id=\"serge-style\">:root {") && html.contains(".serge-link"),
+            html.contains("<meta name=\"color-scheme\" content=\"light dark\">"),
             "{path}: {html}"
         );
     }
@@ -168,7 +188,7 @@ fn static_pages_load_no_wasm_and_their_code_stays_out_of_it() {
     let search = page("/search");
     assert!(search.contains("type=\"module\""), "{search}");
     assert!(search.contains("data-serge-prerendered") && search.contains("Search the site"));
-    assert!(!search.contains("serge-style"), "{search}");
+    assert!(search.contains(&link), "{search}");
     // An unlisted document is not a page of the site.
     assert!(
         !checked

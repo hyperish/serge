@@ -5,7 +5,7 @@
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
-use serge_style::{Align, Color, Layout, Length, StyleProp};
+use serge_style::{Align, Layout, Length, Overflow, Position, StyleColor, StyleProp};
 
 use crate::builder::{Build, IntoProp};
 use crate::element::{Attr, AttrValue, Cursor, Element, Handler, Kind, Node, Prop, Widget};
@@ -38,6 +38,14 @@ pub trait Styled: Sized {
     fn max_width(self, v: impl IntoProp<Length>) -> Self {
         self.__style(v, StyleProp::MaxWidth)
     }
+    /// Minimum height.
+    fn min_height(self, v: impl IntoProp<Length>) -> Self {
+        self.__style(v, StyleProp::MinHeight)
+    }
+    /// Maximum height.
+    fn max_height(self, v: impl IntoProp<Length>) -> Self {
+        self.__style(v, StyleProp::MaxHeight)
+    }
     /// Padding on every side.
     fn padding(self, v: impl IntoProp<Length>) -> Self {
         self.__style(v, StyleProp::Padding)
@@ -58,20 +66,24 @@ pub trait Styled: Sized {
     fn layout(self, v: impl IntoProp<Layout>) -> Self {
         self.__style(v, StyleProp::Layout)
     }
-    /// Cross-axis alignment (`start`, `center`, `end`, `stretch`).
+    /// Cross-axis alignment: `Align::Start`, `Align::Center`, `Align::End`
+    /// or `Align::Stretch` (containers stretch by default).
     fn align(self, v: impl IntoProp<Align>) -> Self {
         self.__style(v, StyleProp::Align)
     }
-    /// Main-axis alignment (`start`, `center`, `end`, `space_between`).
+    /// Main-axis alignment: `Align::Start` (containers' default),
+    /// `Align::Center`, `Align::End` or `Align::SpaceBetween`.
     fn justify(self, v: impl IntoProp<Align>) -> Self {
         self.__style(v, StyleProp::Justify)
     }
-    /// Background color.
-    fn background(self, v: impl IntoProp<Color>) -> Self {
+    /// Background color: a theme color (`ThemeColor::Surface`, a tint such
+    /// as `ThemeColor::Primary.with_alpha(0.1)`) or a fixed `Color`.
+    fn background(self, v: impl IntoProp<StyleColor>) -> Self {
         self.__style(v, StyleProp::Background)
     }
-    /// Text color.
-    fn color(self, v: impl IntoProp<Color>) -> Self {
+    /// Text color: a theme color (`ThemeColor::Muted`,
+    /// `ThemeColor::Primary`) or a fixed `Color`.
+    fn color(self, v: impl IntoProp<StyleColor>) -> Self {
         self.__style(v, StyleProp::Color)
     }
     /// Corner radius.
@@ -82,8 +94,9 @@ pub trait Styled: Sized {
     fn border_width(self, v: impl IntoProp<Length>) -> Self {
         self.__style(v, StyleProp::BorderWidth)
     }
-    /// Border color.
-    fn border_color(self, v: impl IntoProp<Color>) -> Self {
+    /// Border color: a theme color (`ThemeColor::Border`) or a fixed
+    /// `Color`.
+    fn border_color(self, v: impl IntoProp<StyleColor>) -> Self {
         self.__style(v, StyleProp::BorderColor)
     }
     /// Font size.
@@ -97,6 +110,54 @@ pub trait Styled: Sized {
     /// Share of the free main-axis space.
     fn grow(self, v: impl IntoProp<f32>) -> Self {
         self.__style(v, StyleProp::Grow)
+    }
+    /// Whether children that do not fit move onto a new line (`wrap: true`
+    /// in a row of cards, each with a `basis`, keeps 375px free of
+    /// horizontal scrolling).
+    fn wrap(self, v: impl IntoProp<bool>) -> Self {
+        self.__style(v, StyleProp::Wrap)
+    }
+    /// Main-axis size before growing and shrinking (`flex-basis`).
+    fn basis(self, v: impl IntoProp<Length>) -> Self {
+        self.__style(v, StyleProp::Basis)
+    }
+    /// Content larger than the box: `Overflow::Visible` (default),
+    /// `Overflow::Hidden` or `Overflow::Scroll`, in both axes.
+    fn overflow(self, v: impl IntoProp<Overflow>) -> Self {
+        self.__style(v, StyleProp::Overflow)
+    }
+    /// Horizontal overflow (`Overflow::Scroll` for wide code or tables).
+    fn overflow_x(self, v: impl IntoProp<Overflow>) -> Self {
+        self.__style(v, StyleProp::OverflowX)
+    }
+    /// Vertical overflow.
+    fn overflow_y(self, v: impl IntoProp<Overflow>) -> Self {
+        self.__style(v, StyleProp::OverflowY)
+    }
+    /// `Position::Relative` (default), `Position::Absolute` (placed by the
+    /// insets inside the parent) or `Position::Sticky`.
+    fn position(self, v: impl IntoProp<Position>) -> Self {
+        self.__style(v, StyleProp::Position)
+    }
+    /// All four insets (`inset: 0px` fills the parent).
+    fn inset(self, v: impl IntoProp<Length>) -> Self {
+        self.__style(v, StyleProp::Inset)
+    }
+    /// Top inset.
+    fn top(self, v: impl IntoProp<Length>) -> Self {
+        self.__style(v, StyleProp::Top)
+    }
+    /// Right inset.
+    fn right(self, v: impl IntoProp<Length>) -> Self {
+        self.__style(v, StyleProp::Right)
+    }
+    /// Bottom inset.
+    fn bottom(self, v: impl IntoProp<Length>) -> Self {
+        self.__style(v, StyleProp::Bottom)
+    }
+    /// Left inset.
+    fn left(self, v: impl IntoProp<Length>) -> Self {
+        self.__style(v, StyleProp::Left)
     }
 
     #[doc(hidden)]
