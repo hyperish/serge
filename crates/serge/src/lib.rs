@@ -164,8 +164,8 @@ pub mod android {
     pub use serge_macros::{glance_widget as widget, ongoing_notification};
 }
 pub use serge_router::{
-    Assembled, AssemblyError, AuthState, Guard, History, MemoryHistory, RequireAuth, Router,
-    SergeApp, UiFeature, back, feature, location, navigate,
+    Assembled, AssemblyError, AuthState, Destination, Guard, History, MemoryHistory, RequireAuth,
+    Router, SergeApp, UiFeature, back, feature, location, navigate,
 };
 
 /// Opt-in bridge for a local webview slot.

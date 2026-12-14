@@ -16,7 +16,10 @@ pub use element::{
     Attr, AttrValue, Callback, Cursor, Element, Handler, IntoElement, Keyed, KeyedItem, Kind, Node,
     PaintFn, Prop, Site, Widget, key_hash,
 };
-pub use nav::{link_href, navigate, set_navigator};
+pub use nav::{
+    draws, is_web_url, leaves_app, link_href, navigate, open_url, set_navigator, set_route_check,
+    set_url_opener,
+};
 pub use paint::{FontHandle, FrameSource, Glyph, PaintCmd, PaintCtx, Point, Rect, ScenePrimitive};
 pub use route::{FromView, RouteComponent, RouteParams};
 pub use target_attrs::{native, web};

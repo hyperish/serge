@@ -1077,6 +1077,7 @@ fn run_configured<'a>(
             "expected at least one window".into(),
         ));
     }
+    install_url_opener();
     // A misspelled value fails before a window opens; the GPU is tried
     // once the window exists.
     let requested = std::env::var("HYPERISH_RENDER_BACKEND").ok();
@@ -1151,6 +1152,27 @@ fn run_configured<'a>(
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// Opens the `http`/`https` URLs a `Link` or `navigate` leaves the app for
+/// in the OS's default browser (`docs/03-adapters-and-pipeline.md` §1.1,
+/// 링크 활성화), with `webbrowser` (MIT OR Apache-2.0).
+fn install_url_opener() {
+    serge_core::set_url_opener(std::rc::Rc::new(|url| {
+        let url = url.to_owned();
+        let open = move || {
+            if let Err(e) = webbrowser::open(&url) {
+                eprintln!("serge: could not open {url} in the browser: {e}");
+            }
+        };
+        // A desktop browser launch may wait on a process; the UI thread
+        // does not. UIKit and the Android activity take it on their own.
+        if cfg!(any(target_os = "ios", target_os = "android")) {
+            open();
+        } else {
+            std::thread::spawn(open);
+        }
+    }));
 }
 
 /// Android activity supplied to the application's native entry point.
