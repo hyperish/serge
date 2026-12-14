@@ -17,6 +17,15 @@ pub struct BuildOptions {
     pub features: Vec<String>,
     /// Where to write the bundle (default `target/serge/<package>`).
     pub out_dir: Option<PathBuf>,
+    /// An executable that loads an app's library exporter
+    /// (`serge::exporter!`) when run as `<it> __serge-export <library>
+    /// <request> <output>` ([`crate::run_library_exporter`]); `hyve-serge`
+    /// passes itself. Without one, an app needs an `export` executable to
+    /// export its pages.
+    pub export_host: Option<PathBuf>,
+    /// Where to write the static site of an app with a `site` table
+    /// (default `target/serge-site/<package>`, §3.6).
+    pub site_dir: Option<PathBuf>,
 }
 
 /// A built bundle.
@@ -24,6 +33,9 @@ pub struct BuildOptions {
 pub struct Bundle {
     /// The directory to serve.
     pub dir: PathBuf,
+    /// The static site folder, for an app with a `site` table
+    /// (`docs/03-adapters-and-pipeline.md` §3.6).
+    pub site: Option<PathBuf>,
 }
 
 const INDEX: &str = r#"<!doctype html>
@@ -140,8 +152,24 @@ pub(crate) fn build_wasm(
 
     // 3. The page and assets: the app's `web/` folder wins.
     let web = package.dir.join("web");
+    let public = crate::public::files(package)?;
+    crate::public::check(&public, [])?;
+    crate::public::check_web(&public, &web)?;
     if web.is_dir() {
         copy_dir(&web, &dir).map_err(|e| Error::new(format!("copying {}: {e}", web.display())))?;
+    }
+    // 4. `public/` at its own addresses, for the dev server (a production
+    // build writes them itself, unhashed, next to its pages).
+    if build_id.is_none() {
+        for (name, bytes) in &public {
+            let path = dir.join(name);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| Error::new(format!("{}: {e}", parent.display())))?;
+            }
+            std::fs::write(&path, bytes)
+                .map_err(|e| Error::new(format!("writing {}: {e}", path.display())))?;
+        }
     }
     if !web.join("index.html").is_file() {
         std::fs::write(
@@ -150,5 +178,5 @@ pub(crate) fn build_wasm(
         )
         .map_err(|e| Error::new(format!("writing index.html: {e}")))?;
     }
-    Ok(Bundle { dir })
+    Ok(Bundle { dir, site: None })
 }

@@ -55,6 +55,7 @@ serge-native-cpu.workspace = true
 serge-native-gpu.workspace = true
 serge-style.workspace = true
 softbuffer.workspace = true
+webbrowser.workspace = true
 winit.workspace = true
 
 [lints]

@@ -63,7 +63,7 @@ pub use serge_native_sys as sys;
 #[cfg(all(feature = "native-system", not(target_arch = "wasm32")))]
 /// Hardware interfaces selected for this native target.
 pub mod hw {
-    #[cfg(all(feature = "native-camera", target_vendor = "apple"))]
+    #[cfg(all(feature = "native-camera", feature = "native", target_vendor = "apple"))]
     pub use serge_native_gpu::camera::{
         MetalCamera, MetalCameraFrame, MetalCameraTextures, request_camera_permission,
     };
@@ -73,6 +73,7 @@ pub mod hw {
 
 /// Native multi-window event loop and window controllers.
 #[cfg(all(
+    feature = "native",
     not(target_arch = "wasm32"),
     not(any(target_os = "ios", target_os = "android"))
 ))]
@@ -110,7 +111,7 @@ impl PlatformWidget {
     }
 }
 /// Native host events for applications embedding platform controls or handling lifecycle.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub use serge_platform_desktop::{NativeEvent, WindowEvent};
 /// Output of an iOS live activity declaration.
 pub type LiveActivity = PlatformWidget;
@@ -121,18 +122,18 @@ pub mod ios {
     #[cfg(target_os = "ios")]
     pub use crate::ios_widgets::{end_activity, publish_widget, start_activity, update_activity};
     pub use serge_macros::{home_widget as widget, live_activity};
-    #[cfg(target_os = "ios")]
+    #[cfg(all(feature = "native", target_os = "ios"))]
     pub use serge_platform_desktop::{WindowHandle, WindowOptions, WindowSpec, run_windows};
 }
 /// Android platform widget attributes.
 pub mod android {
     #[cfg(target_os = "android")]
     pub use serge_adapter_client::android::initialize_platform_verifier;
-    #[cfg(target_os = "android")]
+    #[cfg(all(feature = "native", target_os = "android"))]
     pub use serge_platform_desktop::AndroidApp;
 
     /// Starts a Serge application from a NativeActivity entry point.
-    #[cfg(target_os = "android")]
+    #[cfg(all(feature = "native", target_os = "android"))]
     pub fn launch(
         host: AndroidApp,
         app: super::SergeApp,
@@ -141,7 +142,7 @@ pub mod android {
     }
 
     /// Starts a NativeActivity and observes window, input, resume and suspend events.
-    #[cfg(target_os = "android")]
+    #[cfg(all(feature = "native", target_os = "android"))]
     pub fn launch_with_events(
         host: AndroidApp,
         app: super::SergeApp,
@@ -164,8 +165,8 @@ pub mod android {
     pub use serge_macros::{glance_widget as widget, ongoing_notification};
 }
 pub use serge_router::{
-    Assembled, AssemblyError, AuthState, Guard, History, MemoryHistory, RequireAuth, Router,
-    SergeApp, UiFeature, back, feature, location, navigate,
+    Assembled, AssemblyError, AuthState, Delivery, Destination, Guard, History, MemoryHistory,
+    RequireAuth, RouteInfo, Router, SergeApp, UiFeature, back, feature, location, navigate,
 };
 
 /// Opt-in bridge for a local webview slot.
@@ -195,26 +196,120 @@ impl Run for SergeApp {
         let app = self.assemble().unwrap_or_else(|e| panic!("{e}"));
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Some(output) = std::env::var_os("SERGE_EXPORT_OUTPUT") {
-                if let Err(e) = export_page(app, std::path::Path::new(&output)) {
+            // `hyve-serge build` runs the app to export its pages
+            // (`docs/03-adapters-and-pipeline.md` §3.3).
+            if let Some(output) = std::env::var_os(serge_web_ssr::export::OUTPUT_ENV) {
+                let request = std::env::var_os(serge_web_ssr::export::REQUEST_ENV);
+                if let Err(e) = export::run(
+                    app,
+                    request.as_deref().map(std::path::Path::new),
+                    std::path::Path::new(&output),
+                ) {
                     eprintln!("serge page export failed: {e}");
                     std::process::exit(1);
                 }
                 return;
             }
-            let options = serge_platform_desktop::WindowOptions {
-                title: app.title.clone(),
-                ..Default::default()
-            };
-            let scope = app.scope.clone();
-            if let Err(e) = serge_platform_desktop::run(options, scope, move || app.element()) {
-                eprintln!("error: {e}");
+            #[cfg(feature = "native")]
+            {
+                let options = serge_platform_desktop::WindowOptions {
+                    title: app.title.clone(),
+                    ..Default::default()
+                };
+                let scope = app.scope.clone();
+                if let Err(e) = serge_platform_desktop::run(options, scope, move || app.element()) {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(feature = "native"))]
+            {
+                drop(app);
+                eprintln!(
+                    "error: this build of the app has no native window: serge's `native` feature is off (it only exports the app's pages)"
+                );
                 std::process::exit(1);
             }
         }
         #[cfg(target_arch = "wasm32")]
         serge_web_dom::run(app);
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod export;
+
+/// A file made while exporting (an image drawn for a page, data for a
+/// search box), and the URL it is served at: `/assets/<sha256>/<name>`,
+/// from its bytes, so the page being rendered can link it
+/// (`docs/03-adapters-and-pipeline.md` §3.3, the asset channel). During
+/// export the builder hashes it into the bundle; anywhere else (the
+/// browser hydrating the page, a native window, a test) only the URL is
+/// computed, the same one.
+///
+/// # Panics
+///
+/// When `name` is not a plain file name of ASCII letters, digits and
+/// `._~-` (the bundle's rule for asset names).
+pub fn export_asset(name: &str, bytes: &[u8]) -> String {
+    let url = asset_url(name, bytes);
+    #[cfg(not(target_arch = "wasm32"))]
+    export::record_asset(name, bytes, &url);
+    url
+}
+
+fn asset_url(name: &str, bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    assert!(
+        !name.is_empty()
+            && !matches!(name, "." | "..")
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b)),
+        "`{name}` is not an asset name: use ASCII letters, digits and `._~-`"
+    );
+    let mut url = String::from("/assets/");
+    for byte in Sha256::digest(bytes) {
+        write!(url, "{byte:02x}").expect("formatting into String");
+    }
+    url.push('/');
+    url.push_str(name);
+    url
+}
+
+/// Lets `hyve build` export a web app's pages from its library, with no
+/// executable of its own (`docs/03-adapters-and-pipeline.md` §3.3): name
+/// the function that makes the app.
+///
+/// ```ignore
+/// pub fn app() -> SergeApp { SergeApp::new().feature(..) }
+///
+/// serge::exporter!(app);
+/// ```
+///
+/// It defines the C symbol the builder loads from the library built for
+/// the host (`[lib] crate-type = ["cdylib", "rlib"]`, as the web build
+/// needs anyway); the wasm build gets nothing. `[package.metadata.serge]
+/// export = "<executable>"` names an executable instead.
+#[macro_export]
+macro_rules! exporter {
+    ($app:path) => {
+        #[cfg(not(target_arch = "wasm32"))]
+        #[doc(hidden)]
+        #[allow(unsafe_code)]
+        #[unsafe(no_mangle)]
+        /// # Safety
+        ///
+        /// `request` and `output` are NUL-terminated paths.
+        pub unsafe extern "C" fn serge_export_v2(
+            request: *const ::core::ffi::c_char,
+            output: *const ::core::ffi::c_char,
+        ) -> i32 {
+            // SAFETY: the builder passes two NUL-terminated paths.
+            unsafe { $crate::__private::export_library(|| $app(), request, output) }
+        }
+    };
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub use serge_web_ssr as ssr;
@@ -265,24 +360,9 @@ pub fn hydrated<T: hyve::api::Wire + hyve::validate::Validate>(
 
 pub use serge_style::{Color, Layout, Length, Theme, pct, px, rem};
 
-#[cfg(not(target_arch = "wasm32"))]
-fn export_page(app: serge_router::Assembled, output: &std::path::Path) -> std::io::Result<()> {
-    let result = if let Ok(path) = std::env::var("SERGE_EXPORT_PATH") {
-        let app = app.with_history(std::rc::Rc::new(serge_router::MemoryHistory::new(&path)));
-        serge_web_ssr::render_element(&app.scope, &Theme::LIGHT, || app.element())
-    } else {
-        let mut routes = app.routes().collect::<Vec<_>>();
-        if app.has_root() && !routes.iter().any(|r| r.0 == "/") {
-            routes.push(("/", false));
-        }
-        serde_json::to_string(&routes)?
-    };
-    std::fs::write(output, result)
-}
-
 /// Testing without a window: the native runtime with simulated input
 /// (`Headless`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub mod testing {
     pub use serge_native::{Headless, Key};
     pub use serge_native_cpu::{CpuRenderer, Frame};
@@ -328,12 +408,14 @@ pub mod prelude {
         RequireAuth, Run, SergeApp, SharedRingBuf, UiFeature, back, component, feature, location,
         navigate, px, sleep, spawn, ui,
     };
-    pub use serge_core::{native, web};
+    pub use serge_core::{Head, Icon, native, web};
     pub use serge_style::{Align, Layout};
 }
 
 #[doc(hidden)]
 pub mod __private {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::export::export_library;
     pub use hyve::Value as WidgetValue;
     pub use hyve::state::untrack;
     pub use serge_core::Site;
@@ -349,7 +431,7 @@ pub mod __private {
 /// Local CPU, GPU and browser frame producers hosted within a Serge canvas.
 pub mod viewport {
     pub use serge_core::viewport::{Extent, Pointer, Viewport};
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
     pub use serge_platform_desktop::viewport::{GpuFrame, GpuViewport, wgpu};
     pub use serge_style::StyleProp;
     #[cfg(target_arch = "wasm32")]

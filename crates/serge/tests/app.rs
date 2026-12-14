@@ -222,3 +222,108 @@ fn invalid_apps_are_reported_at_assembly() {
         .unwrap_err();
     assert!(e.to_string().contains("defined twice"), "{e}");
 }
+
+#[component]
+pub fn LinkHome() -> Element {
+    ui! {
+        Stack {
+            Text { "Home" }
+            Link { to: "https://example.com/docs", "Docs site" }
+            Link { to: "mailto:a@example.com", "Mail" }
+            Link { to: "/about", "About" }
+        }
+    }
+}
+
+#[component]
+pub fn About() -> Element {
+    ui! { Text { "About us" } }
+}
+
+/// Link activation on native targets (`docs/03-adapters-and-pipeline.md`
+/// §1.1): `http`/`https` opens the OS's browser (recorded by `Headless`),
+/// app paths go to the router, other schemes do nothing.
+#[test]
+fn native_links_open_web_urls_outside_and_app_paths_in_the_router() {
+    let app = SergeApp::new()
+        .feature(feature().route("/", LinkHome).route("/about", About))
+        .assemble()
+        .expect("valid app");
+    let router = app.router();
+    let h = Headless::with_scope(app.scope.clone(), 480.0, 480.0, || app.element());
+    assert!(h.shows("Home"), "{:?}", h.texts());
+    h.click_text("Docs site");
+    assert_eq!(h.opened_urls(), ["https://example.com/docs"]);
+    assert!(h.shows("Home"), "the app stays: {:?}", h.texts());
+    h.click_text("Mail");
+    assert_eq!(
+        h.opened_urls().len(),
+        1,
+        "mailto: is not handed to the OS yet"
+    );
+    assert!(h.shows("Home"), "{:?}", h.texts());
+    h.click_text("About");
+    assert!(h.shows("About us"), "{:?}", h.texts());
+    // Code navigation follows the same rule.
+    navigate("https://example.com/blog");
+    h.settle();
+    assert_eq!(
+        h.opened_urls(),
+        ["https://example.com/docs", "https://example.com/blog"]
+    );
+    assert!(h.shows("About us"), "{:?}", h.texts());
+    // What the client draws: routes, not unknown paths.
+    assert!(router.draws("/") && router.draws("/about?tab=a"));
+    assert!(!router.draws("/missing"));
+    // An unknown app path stays in the app on native.
+    navigate("/missing");
+    h.settle();
+    assert!(!h.shows("About us"), "{:?}", h.texts());
+}
+
+/// An app with only a root screen draws every path with it.
+#[test]
+fn a_root_only_app_draws_every_path() {
+    let app = SergeApp::new().root(About).assemble().expect("valid app");
+    let router = app.router();
+    let _h = Headless::with_scope(app.scope.clone(), 200.0, 200.0, || app.element());
+    assert!(router.draws("/") && router.draws("/anything/at/all"));
+}
+
+#[component]
+pub fn Missing() -> Element {
+    ui! { Text { "Nothing at this address" } }
+}
+
+/// The not-found screen (`docs/03-adapters-and-pipeline.md` §3.5): the
+/// router draws it for an address no route matches; without one, serge's
+/// own "Page not found". Neither counts as drawing the address.
+#[test]
+fn unknown_addresses_get_the_not_found_screen() {
+    let app = SergeApp::new()
+        .start_path("/nowhere")
+        .feature(feature().route("/", LinkHome).route("/about", About))
+        .not_found(Missing)
+        .assemble()
+        .expect("valid app");
+    assert!(app.has_not_found());
+    let router = app.router();
+    let h = Headless::with_scope(app.scope.clone(), 480.0, 480.0, || app.element());
+    assert!(h.shows("Nothing at this address"), "{:?}", h.texts());
+    assert!(!router.draws("/nowhere"));
+    navigate("/about");
+    h.settle();
+    assert!(h.shows("About us"), "{:?}", h.texts());
+    navigate("/about/more");
+    h.settle();
+    assert!(h.shows("Nothing at this address"), "{:?}", h.texts());
+
+    let plain = SergeApp::new()
+        .start_path("/nowhere")
+        .feature(feature().route("/", LinkHome))
+        .assemble()
+        .expect("valid app");
+    assert!(!plain.has_not_found());
+    let h = Headless::with_scope(plain.scope.clone(), 480.0, 480.0, || plain.element());
+    assert_eq!(h.texts(), ["Page not found"]);
+}

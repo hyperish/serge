@@ -39,32 +39,6 @@ use web_sys::{Document, HtmlElement, HtmlInputElement};
 
 pub use exec::WebExecutor;
 
-const BASE_CSS: &str = r#"
-html, body { margin: 0; padding: 0; }
-body {
-  background: var(--serge-background); color: var(--serge-text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
-  font-size: 16px; line-height: 1.25; -webkit-font-smoothing: antialiased;
-}
-#serge-root { display: flex; flex-direction: column; min-height: 100vh; box-sizing: border-box; }
-.serge-text, .serge-button, .serge-link, .serge-checkbox span { white-space: pre-wrap; }
-.serge-button { cursor: pointer; font: inherit; line-height: 1.25; }
-.serge-button:hover { filter: brightness(1.08); }
-.serge-button:active { filter: brightness(0.92); }
-.serge-button:disabled { opacity: 0.5; cursor: default; filter: none; }
-.serge-input { font: inherit; outline: none; }
-.serge-input:focus { border-color: var(--serge-primary) !important; box-shadow: 0 0 0 1px var(--serge-primary); }
-.serge-input::placeholder { color: var(--serge-muted); }
-.serge-slider { accent-color: var(--serge-primary); margin: 0; cursor: pointer; }
-.serge-checkbox { cursor: pointer; user-select: none; }
-.serge-checkbox input { accent-color: var(--serge-primary); width: 18px; height: 18px; margin: 0; cursor: pointer; }
-.serge-link { cursor: pointer; text-decoration: none; }
-.serge-link:hover { text-decoration: underline; }
-.serge-progress > div { height: 100%; border-radius: inherit; background: var(--serge-primary); }
-.serge-canvas { position: relative; min-width: 0; }
-.serge-canvas > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-"#;
-
 fn document() -> Document {
     web_sys::window()
         .and_then(|w| w.document())
@@ -81,21 +55,14 @@ pub fn preferred_theme() -> Theme {
 
 /// Adds the base stylesheet and theme variables once.
 fn install_styles(theme: &Theme) {
+    use serge_core::css::{STYLESHEET_ID, stylesheet};
     let doc = document();
-    if doc.get_element_by_id("serge-style").is_some() {
+    if doc.get_element_by_id(STYLESHEET_ID).is_some() {
         return;
     }
     let style = doc.create_element("style").expect("style");
-    style.set_id("serge-style");
-    style.set_text_content(Some(&format!(
-        ":root {{ {} color-scheme: {}; }}\n{BASE_CSS}",
-        theme.css_variables(),
-        if theme.background.r < 128 {
-            "dark"
-        } else {
-            "light"
-        }
-    )));
+    style.set_id(STYLESHEET_ID);
+    style.set_text_content(Some(&stylesheet(theme)));
     if let Some(head) = doc.head() {
         let _ = head.append_child(&style);
     }
@@ -251,7 +218,8 @@ pub fn run(app: serge_router::Assembled) {
         web_sys::console::error_1(&format!("serge: {info}").into());
     }));
     let doc = document();
-    doc.set_title(&app.title);
+    let title = follow_head_title(&app.title);
+    apply_listed_paths(&doc, &app);
     let history = Rc::new(BrowserHistory);
     let app = app.with_history(history);
     let router = app.router();
@@ -266,6 +234,96 @@ pub fn run(app: serge_router::Assembled) {
     let root = page_root();
     let mounted = mount(&root, scope, move || app.element());
     std::mem::forget(mounted);
+    // No `Head` set a title: the app's.
+    title.apply();
+}
+
+/// `document.title` as the page's `Head` nodes set it
+/// (`docs/03-adapters-and-pipeline.md` §3.4): the title of the last `Head`
+/// still mounted that names one, else the app's title. A hydrated page so
+/// keeps the title the build gave it, and client navigation updates it.
+#[doc(hidden)]
+pub struct HeadTitle {
+    titles: RefCell<Vec<(u64, String)>>,
+    next: std::cell::Cell<u64>,
+    fallback: String,
+}
+
+impl HeadTitle {
+    /// Sets `document.title` from the titles now mounted.
+    pub fn apply(&self) {
+        let titles = self.titles.borrow();
+        let title = titles
+            .last()
+            .map_or(self.fallback.as_str(), |t| t.1.as_str());
+        if document().title() != title {
+            document().set_title(title);
+        }
+    }
+}
+
+impl serge_core::HeadSink for HeadTitle {
+    fn add(&self, head: Rc<serge_core::HeadSpec>) -> u64 {
+        let id = self.next.get() + 1;
+        self.next.set(id);
+        if let Some(title) = &head.title {
+            self.titles.borrow_mut().push((id, title.clone()));
+            self.apply();
+        }
+        id
+    }
+
+    fn remove(&self, id: u64) {
+        let had = self.titles.borrow().iter().any(|t| t.0 == id);
+        if had {
+            self.titles.borrow_mut().retain(|t| t.0 != id);
+            self.apply();
+        }
+    }
+}
+
+/// Has `Head` nodes set `document.title` from now on, with `fallback` when
+/// none names a title. [`run`] calls it; public for the browser tests.
+#[doc(hidden)]
+pub fn follow_head_title(fallback: &str) -> Rc<HeadTitle> {
+    let sink = Rc::new(HeadTitle {
+        titles: RefCell::new(Vec::new()),
+        next: std::cell::Cell::new(0),
+        fallback: fallback.to_owned(),
+    });
+    serge_core::set_head_sink(Some(sink.clone()));
+    sink
+}
+
+/// The listed paths of parameterised `hydrate` routes, from the data block
+/// the builder writes into the page (`docs/03-adapters-and-pipeline.md`
+/// §3.2): only they match those routes here. Without the block (the dev
+/// server), every path of the pattern matches. [`run`] calls it; public for
+/// the browser tests.
+#[doc(hidden)]
+pub fn apply_listed_paths(doc: &web_sys::Document, app: &serge_router::Assembled) {
+    let Some(text) = doc
+        .get_element_by_id("serge-listed")
+        .filter(|e| e.get_attribute("type").as_deref() == Some("application/json"))
+        .and_then(|e| e.text_content())
+    else {
+        return;
+    };
+    let Ok(listed) = js_sys::JSON::parse(&text) else {
+        return;
+    };
+    let entries = js_sys::Object::entries(listed.unchecked_ref());
+    for entry in entries.iter() {
+        let entry: js_sys::Array = entry.unchecked_into();
+        let (Some(pattern), paths) = (entry.get(0).as_string(), entry.get(1)) else {
+            continue;
+        };
+        if !js_sys::Array::is_array(&paths) {
+            continue;
+        }
+        let paths: js_sys::Array = paths.unchecked_into();
+        app.set_listed_paths(&pattern, paths.iter().filter_map(|p| p.as_string()));
+    }
 }
 
 /// The browser's history (`pushState`, `popstate`).
@@ -301,6 +359,61 @@ impl serge_router::History for BrowserHistory {
         }
         // `popstate` reports the new address.
         None
+    }
+    fn destination(&self, target: &str) -> serge_router::Destination {
+        page_destination(target)
+    }
+    fn load(&self, address: &str) -> bool {
+        web_sys::window()
+            .expect("window")
+            .location()
+            .assign(address)
+            .is_ok()
+    }
+    fn open_outside(&self, target: &str) {
+        // Only what a `Link` may point at: never `javascript:` and the like.
+        if let Some(href) = serge_core::link_href(target) {
+            let _ = web_sys::window().expect("window").location().assign(&href);
+        }
+    }
+}
+
+/// Where `target` leads from this page: its path and query when the URL it
+/// resolves to has the page's origin and no fragment, else outside (the
+/// browser handles fragments; the router does not read them).
+fn page_destination(target: &str) -> serge_router::Destination {
+    use serge_router::Destination;
+    let Some(href) = serge_core::link_href(target).filter(|h| !h.contains('#')) else {
+        return Destination::Outside;
+    };
+    let location = web_sys::window().expect("window").location();
+    let (Ok(base), Ok(origin)) = (location.href(), location.origin()) else {
+        return Destination::Outside;
+    };
+    match web_sys::Url::new_with_base(&href, &base) {
+        Ok(url) if url.origin() == origin => {
+            Destination::App(format!("{}{}", url.pathname(), url.search()))
+        }
+        _ => Destination::Outside,
+    }
+}
+
+/// Whether a click on a link goes to the router (`docs/03-adapters-and-pipeline.md`
+/// §1.1, 링크 활성화): a primary-button click without Ctrl, Meta, Shift or
+/// Alt (Alt-click downloads), on a link without `target` or `download`,
+/// whose `href` has no fragment and resolves to an address of this origin
+/// that the client router draws. Returns that address.
+fn routed_click(e: &web_sys::Event, link: &web_sys::Element) -> Option<String> {
+    let plain = e.dyn_ref::<web_sys::MouseEvent>().is_none_or(|m| {
+        !(m.ctrl_key() || m.meta_key() || m.shift_key() || m.alt_key() || m.button() != 0)
+    });
+    if !plain || link.has_attribute("target") || link.has_attribute("download") {
+        return None;
+    }
+    let href = link.get_attribute("href")?;
+    match page_destination(&href) {
+        serge_router::Destination::App(address) if serge_core::draws(&address) => Some(address),
+        _ => None,
     }
 }
 
@@ -813,12 +926,12 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
         let el2 = el.clone();
         let v = view.clone();
         listen(&target, "click", move |e| {
-            let plain = e.dyn_ref::<web_sys::MouseEvent>().is_none_or(|m| {
-                !(m.ctrl_key() || m.meta_key() || m.shift_key() || m.button() != 0)
-            });
-            if plain && let Some(href) = el2.get_attribute("href") {
+            // Every other click is the browser's: other origins, `mailto:`,
+            // `#anchor`, modified clicks, and addresses the client does
+            // not draw (a `static` page, the server's 404).
+            if let Some(address) = routed_click(&e, &el2) {
                 e.prevent_default();
-                v.run(|| serge_core::navigate(&href));
+                v.run(|| serge_core::navigate(&address));
             }
         });
     }

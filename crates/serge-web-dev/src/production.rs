@@ -1,6 +1,10 @@
 //! Builds in an isolated staging directory. Content-addressed files and pages
 //! for a unique build are installed before the manifest is atomically replaced.
+use crate::exporter::{Exported as Answer, Exporter};
+use crate::pages;
 use crate::{BuildOptions, Bundle, Error, Package, Workspace};
+use serge_router::Delivery;
+use serge_web_ssr::export::{self, ExportRequest, ExportResult};
 use serge_web_ssr::{
     Pattern, SergeAsset, SergeBundleManifest, SergeRoute, VerifiedBundle, digest, media_type,
 };
@@ -9,7 +13,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 fn failed(e: impl std::fmt::Display) -> Error {
@@ -219,30 +222,21 @@ fn strings(package: &Package, key: &str) -> Result<Vec<String>, Error> {
         .collect()
 }
 
-fn export(
-    binary: &Path,
-    package: &Package,
-    path: Option<&str>,
-    work: &Path,
-) -> Result<String, Error> {
-    let file = tempfile::NamedTempFile::new_in(work).map_err(failed)?;
-    let mut cmd = Command::new(binary);
-    cmd.current_dir(&package.dir)
-        .env("SERGE_EXPORT_OUTPUT", file.path())
-        .env_remove("SERGE_EXPORT_PATH");
-    if let Some(p) = path {
-        cmd.env("SERGE_EXPORT_PATH", p);
-    }
-    if !cmd.status().map_err(failed)?.success() {
-        return Err(failed("app page exporter failed"));
-    }
-    let content = fs::read_to_string(file.path()).map_err(failed)?;
-    if content.is_empty() && path.is_none() {
-        return Err(failed("app did not export its routes"));
-    }
-    Ok(content)
+/// What [`routes`] gives the bundle.
+struct Exported {
+    routes: Vec<SergeRoute>,
+    /// The export v2 result, when the app speaks it.
+    result: Option<ExportResult>,
+    /// The files its exporter generated, written to the stage.
+    assets: Vec<SergeAsset>,
+    /// The not-found page's document (a static site's `404.html`).
+    not_found: Option<String>,
 }
 
+/// The bundle's routes, from the app's exporter
+/// (`docs/03-adapters-and-pipeline.md` §3.2, §3.3), with the pages written
+/// to `stage`; the export v2 result when the app speaks it, and the files
+/// its exporter generated.
 fn routes(
     ws: &Workspace,
     package: &Package,
@@ -250,46 +244,154 @@ fn routes(
     stage: &Path,
     shell: &str,
     id: &str,
-) -> Result<Vec<SergeRoute>, Error> {
+) -> Result<Exported, Error> {
     let ssg = strings(package, "ssg")?;
     let ssr = strings(package, "ssr")?;
+    let site = crate::site::site(package)?;
     let shell_file = format!("pages/{id}/shell.html");
     fs::create_dir_all(stage.join("pages").join(id)).map_err(failed)?;
-    fs::write(stage.join(&shell_file), shell).map_err(failed)?;
-    let Some(bin) = package.delivery.get("export") else {
-        if !ssg.is_empty() || !ssr.is_empty() {
-            return Err(failed("ssg/ssr routes require the app's export binary"));
-        }
-        return Ok(vec![SergeRoute::Csr {
-            pattern: "/".into(),
-            file: shell_file,
-        }]);
+    let required = !ssg.is_empty() || !ssr.is_empty() || site.is_some();
+    let needs_exporter = || {
+        failed("ssg/ssr routes and a static site need the app's page exporter").hint(
+            "add `serge::exporter!(app);` to the app's library, or name an executable with `[package.metadata.serge] export = \"<executable>\"`",
+        )
     };
-    let bin = bin
-        .as_str()
-        .filter(|b| package.bins.iter().any(|n| n == b))
-        .ok_or_else(|| failed("metadata.serge.export must name an app binary"))?;
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(&ws.root)
-        .args(["build", "-p", &package.name, "--bin", bin]);
-    if opts.release {
-        cmd.arg("--release");
+    let only_shell = |stage: &Path| -> Result<_, Error> {
+        fs::write(stage.join(&shell_file), shell).map_err(failed)?;
+        Ok(Exported {
+            routes: vec![SergeRoute::Csr {
+                pattern: "/".into(),
+                file: shell_file.clone(),
+            }],
+            result: None,
+            assets: Vec::new(),
+            not_found: None,
+        })
+    };
+    let Some(exporter) = crate::exporter::find(ws, package, opts, required)? else {
+        if required {
+            return Err(needs_exporter());
+        }
+        return only_shell(stage);
+    };
+    let generated = tempfile::tempdir_in(stage).map_err(failed)?;
+    let request = ExportRequest {
+        version: export::VERSION,
+        ssg: ssg.clone(),
+        ssr: ssr.clone(),
+        origin: site.as_ref().map(|s| s.origin.clone()),
+        assets_dir: generated.path().to_str().map(str::to_owned),
+        trailing_slash: site.as_ref().is_some_and(|s| s.trailing_slash),
+    };
+    match exporter.run(package, &request, stage)? {
+        None if required => Err(needs_exporter()),
+        None => only_shell(stage),
+        Some(Answer::V1(declared)) => {
+            fs::write(stage.join(&shell_file), shell).map_err(failed)?;
+            let routes = v1_routes(&exporter, package, &declared, &ssg, &ssr, stage, shell, id)?;
+            Ok(Exported {
+                routes,
+                result: None,
+                assets: Vec::new(),
+                not_found: None,
+            })
+        }
+        Some(Answer::V2(result)) => {
+            let listed = pages::listed_block(&result.routes);
+            fs::write(
+                stage.join(&shell_file),
+                pages::app_shell(shell, listed.as_deref()),
+            )
+            .map_err(failed)?;
+            let mut out = Vec::new();
+            for route in &result.routes {
+                if route.ssr {
+                    out.push(SergeRoute::Ssr {
+                        pattern: route.pattern.clone(),
+                    });
+                    continue;
+                }
+                if route.delivery == Delivery::Csr {
+                    out.push(SergeRoute::Csr {
+                        pattern: route.pattern.clone(),
+                        file: shell_file.clone(),
+                    });
+                    continue;
+                }
+                if route.guarded {
+                    return Err(failed(format!(
+                        "cannot generate protected route {} as static HTML",
+                        route.pattern
+                    )));
+                }
+                for path in &route.paths {
+                    let page = result
+                        .pages
+                        .iter()
+                        .find(|p| p.path.as_deref() == Some(path))
+                        .ok_or_else(|| failed(format!("the app exported no page for {path}")))?;
+                    let file = format!("pages/{id}/{}.html", out.len());
+                    let html = pages::document(
+                        shell,
+                        page,
+                        route.delivery,
+                        listed.as_deref(),
+                        result.stylesheet.as_deref(),
+                    )?;
+                    fs::write(stage.join(&file), html).map_err(failed)?;
+                    out.push(SergeRoute::Ssg {
+                        pattern: path.clone(),
+                        file,
+                    });
+                }
+            }
+            let assets = generated_assets(&result, generated.path(), stage)?;
+            // Hydrated unless the app made it static: the client draws the
+            // same not-found screen at any unknown address.
+            let not_found = match result.pages.iter().find(|p| p.path.is_none()) {
+                Some(page) => {
+                    let delivery = match result.not_found {
+                        Delivery::Static => Delivery::Static,
+                        _ => Delivery::Hydrate,
+                    };
+                    Some(pages::document(
+                        shell,
+                        page,
+                        delivery,
+                        listed.as_deref(),
+                        result.stylesheet.as_deref(),
+                    )?)
+                }
+                None => None,
+            };
+            Ok(Exported {
+                routes: out,
+                result: Some(result),
+                assets,
+                not_found,
+            })
+        }
     }
-    if !opts.features.is_empty() {
-        cmd.arg("--features").arg(opts.features.join(","));
-    }
-    if !cmd.status().map_err(failed)?.success() {
-        return Err(failed("could not build page exporter"));
-    }
-    let binary = ws
-        .target_dir
-        .join(if opts.release { "release" } else { "debug" })
-        .join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
-    let declared: Vec<(String, bool)> =
-        serde_json::from_str(&export(&binary, package, None, stage)?).map_err(failed)?;
+}
+
+/// Export v1, for an app built against an older serge: SSG for the Cargo
+/// `ssg` paths, one exporter process per path; a pattern whose own path is
+/// not listed is also served as CSR (or SSR).
+#[allow(clippy::too_many_arguments)]
+fn v1_routes(
+    exporter: &Exporter,
+    package: &Package,
+    declared: &[(String, bool)],
+    ssg: &[String],
+    ssr: &[String],
+    stage: &Path,
+    shell: &str,
+    id: &str,
+) -> Result<Vec<SergeRoute>, Error> {
+    let shell_file = format!("pages/{id}/shell.html");
     let mut out = Vec::new();
     let mut matched = HashSet::new();
-    for (pattern, protected) in &declared {
+    for (pattern, protected) in declared {
         let matcher = Pattern::parse(pattern).map_err(failed)?;
         let server_rendered = ssr.contains(pattern);
         let mut concrete = false;
@@ -302,23 +404,9 @@ fn routes(
                     "cannot generate protected or SSR route {path} as static HTML"
                 )));
             }
-            let html = export(&binary, package, Some(path), stage)?;
+            let html = exporter.v1_page(package, path, stage)?;
             let file = format!("pages/{id}/{}.html", out.len());
-            let marker = "<div id=\"serge-root\"></div>";
-            if !shell.contains(marker) {
-                return Err(failed(
-                    "the static page shell needs an empty serge-root div",
-                ));
-            }
-            fs::write(
-                stage.join(&file),
-                shell.replacen(
-                    marker,
-                    &format!("<div id=\"serge-root\" data-serge-prerendered>{html}</div>"),
-                    1,
-                ),
-            )
-            .map_err(failed)?;
+            fs::write(stage.join(&file), pages::fill_root(shell, &html, true)?).map_err(failed)?;
             out.push(SergeRoute::Ssg {
                 pattern: path.clone(),
                 file,
@@ -344,6 +432,51 @@ fn routes(
         return Err(failed(
             "ssg or ssr contains a path without a matching app route",
         ));
+    }
+    Ok(out)
+}
+
+/// The files the exporter generated (the asset channel of export v2),
+/// checked against their declared hashes and written to the stage as
+/// hashed assets.
+fn generated_assets(
+    result: &ExportResult,
+    generated: &Path,
+    stage: &Path,
+) -> Result<Vec<SergeAsset>, Error> {
+    let mut out: Vec<SergeAsset> = Vec::new();
+    for a in &result.assets {
+        let plain = |s: &str| {
+            !s.is_empty()
+                && !matches!(s, "." | "..")
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b))
+        };
+        if !plain(&a.name) || !plain(&a.file) || a.media_type != media_type(&a.name) {
+            return Err(failed(format!("invalid exported asset {}", a.name)));
+        }
+        let bytes = fs::read(generated.join(&a.file)).map_err(failed)?;
+        if digest(&bytes) != a.sha256 {
+            return Err(failed(format!(
+                "the exported asset {} does not have the hash it declares",
+                a.name
+            )));
+        }
+        let url = a.url();
+        if out.iter().any(|o| o.url == url) {
+            continue;
+        }
+        let file = url[1..].to_owned();
+        let path = stage.join(&file);
+        fs::create_dir_all(path.parent().unwrap()).map_err(failed)?;
+        fs::write(&path, &bytes).map_err(failed)?;
+        out.push(SergeAsset {
+            url,
+            file,
+            media_type: a.media_type.clone(),
+            bytes: bytes.len() as u64,
+            sha256: a.sha256.clone(),
+        });
     }
     Ok(out)
 }
@@ -442,11 +575,37 @@ pub fn build_production(
         &format!("<meta name=\"serge-build\" content=\"{id}\">\n</head>"),
         1,
     );
-    let routes = routes(ws, package, opts, stage.path(), &shell, &id)?;
+    // `public/` goes to the root as it is (docs/03-adapters-and-pipeline.md
+    // §3.5). Its `favicon.ico` answers the browser, so no page needs the
+    // shell's empty icon (§3.4).
+    let public = crate::public::files(package)?;
+    if public.contains_key("favicon.ico") {
+        shell = pages::drop_empty_icon(&shell);
+    }
+    let Exported {
+        routes,
+        result: exported,
+        assets: generated,
+        not_found,
+    } = routes(ws, package, opts, stage.path(), &shell, &id)?;
+    // Checked before anything is written.
+    crate::public::check(
+        &public,
+        routes
+            .iter()
+            .filter(|r| r.file().is_some() && !r.pattern().contains('{'))
+            .map(SergeRoute::pattern),
+    )?;
+    let mut all_assets: Vec<SergeAsset> = assets.output.into_values().collect();
+    for a in generated {
+        if !all_assets.iter().any(|o| o.url == a.url) {
+            all_assets.push(a);
+        }
+    }
     let m = SergeBundleManifest {
         version: 1,
         build_id: id,
-        assets: assets.output.into_values().collect(),
+        assets: all_assets,
         routes,
     };
     let json = serde_json::to_vec_pretty(&m).map_err(failed)?;
@@ -461,6 +620,9 @@ pub fn build_production(
     }
     for (file, data) in &checked.pages {
         atomic_file(&dir.join(file), data)?;
+    }
+    for (name, bytes) in &public {
+        atomic_file(&dir.join(name), bytes)?;
     }
     if !opts.release {
         // Keep the loose debug files used by existing local tools.
@@ -479,7 +641,35 @@ pub fn build_production(
         index.map_or(shell.as_bytes(), |b| b.as_ref()),
     )?;
     atomic_file(&dir.join("serge-bundle.json"), &json)?;
-    Ok(Bundle { dir })
+    let site = match (crate::site::site(package)?, exported) {
+        (Some(site), Some(result)) => {
+            let out = opts
+                .site_dir
+                .clone()
+                .unwrap_or_else(|| ws.target_dir.join("serge-site").join(&package.name));
+            let not_found =
+                not_found.ok_or_else(|| failed("the app exported no not-found page"))?;
+            let files = crate::static_site::files(&crate::static_site::Input {
+                package: &package.name,
+                site: &site,
+                bundle: &checked,
+                result: &result,
+                not_found: &not_found,
+                public: &public,
+            })?;
+            crate::static_site::write(&out, &files)?;
+            Some(out)
+        }
+        (Some(_), None) => {
+            eprintln!(
+                "hyve-serge: `{}` answers page export v1 (an older serge), which has no per-page head, status or redirects; the bundle is built, the static site is not",
+                package.name
+            );
+            None
+        }
+        (None, _) => None,
+    };
+    Ok(Bundle { dir, site })
 }
 
 #[cfg(test)]
@@ -611,5 +801,81 @@ mod asset_tests {
                 r#"fetch( "{data}"); new Worker("{worker}"); el.src = "{logo}"; const u = new URL('{logo}', import.meta.url); const name = "logo.png"; a.download = "data.json";"#
             )
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod v1_tests {
+    use super::*;
+    use crate::exporter::tests::{V1_APP, package, stub};
+
+    const SHELL: &str = "<html><head></head><body><div id=\"serge-root\"></div></body></html>";
+
+    fn declared() -> Vec<(String, bool)> {
+        vec![
+            ("/".into(), false),
+            ("/docs/{page}".into(), false),
+            ("/admin".into(), true),
+        ]
+    }
+
+    /// An app on an older serge still gets its `ssg` paths prerendered, and
+    /// its other routes served from the shell.
+    #[test]
+    fn export_v1_prerenders_the_ssg_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let exporter = stub(dir.path(), V1_APP);
+        let package = package(dir.path());
+        fs::create_dir_all(dir.path().join("pages/id")).unwrap();
+        let ssg = ["/".to_owned(), "/docs/a".to_owned()];
+        let routes = v1_routes(
+            &exporter,
+            &package,
+            &declared(),
+            &ssg,
+            &[],
+            dir.path(),
+            SHELL,
+            "id",
+        )
+        .unwrap();
+        let kinds: Vec<_> = routes
+            .iter()
+            .map(|r| match r {
+                SergeRoute::Ssg { pattern, .. } => format!("ssg {pattern}"),
+                SergeRoute::Csr { pattern, .. } => format!("csr {pattern}"),
+                SergeRoute::Ssr { pattern } => format!("ssr {pattern}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            ["ssg /", "ssg /docs/a", "csr /docs/{page}", "csr /admin"]
+        );
+        let page = fs::read_to_string(dir.path().join(routes[1].file().unwrap())).unwrap();
+        assert!(
+            page.contains(
+                "<div id=\"serge-root\" data-serge-prerendered><p>page /docs/a</p></div>"
+            ),
+            "{page}"
+        );
+    }
+
+    #[test]
+    fn export_v1_refuses_a_protected_ssg_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let exporter = stub(dir.path(), V1_APP);
+        fs::create_dir_all(dir.path().join("pages/id")).unwrap();
+        let e = v1_routes(
+            &exporter,
+            &package(dir.path()),
+            &declared(),
+            &["/admin".to_owned()],
+            &[],
+            dir.path(),
+            SHELL,
+            "id",
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("protected"), "{e}");
     }
 }
