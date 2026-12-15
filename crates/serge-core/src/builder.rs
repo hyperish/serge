@@ -73,6 +73,20 @@ impl PropValue<String> for &String {
     }
 }
 
+/// `color: Color::hex(..)`: the same in every theme.
+impl PropValue<serge_style::StyleColor> for serge_style::Color {
+    fn into_value(self) -> serge_style::StyleColor {
+        self.into()
+    }
+}
+
+/// `color: ThemeColor::Muted`: the color of the theme in use.
+impl PropValue<serge_style::StyleColor> for serge_style::ThemeColor {
+    fn into_value(self) -> serge_style::StyleColor {
+        self.into()
+    }
+}
+
 /// A source literal in `ui!` (`16px`, `"Save"`, `true`): like [`Lit`], and
 /// the same wherever this place is built (see [`crate::element::Site`]).
 #[doc(hidden)]

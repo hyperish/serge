@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/serge-adapter-webview", "crates/serge-native-sys", "crates/serge-native-hotpatch", "crates/serge-web-ionic", "crates/serge-widget-codegen", "crates/serge-style", "crates/serge-core", "crates/serge-macros", "crates/serge", "crates/serge-native-text", "crates/serge-native-layout", "crates/serge-native", "crates/serge-native-cpu", "crates/serge-native-gpu", "crates/serge-platform-desktop", "crates/serge-router", "crates/serge-web-dom", "crates/serge-adapter-client", "apps/serge-playground", "crates/serge-web-dev", "apps/serge-cli", "crates/serge-web-ssr"]
+members = ["crates/serge-adapter-webview", "crates/serge-native-sys", "crates/serge-native-hotpatch", "crates/serge-web-ionic", "crates/serge-widget-codegen", "crates/serge-style", "crates/serge-core", "crates/serge-macros", "crates/serge", "crates/serge-native-text", "crates/serge-native-layout", "crates/serge-native", "crates/serge-native-cpu", "crates/serge-native-gpu", "crates/serge-platform-desktop", "crates/serge-router", "crates/serge-web-dom", "crates/serge-adapter-client", "apps/serge-playground", "apps/serge-site", "crates/serge-web-dev", "apps/serge-cli", "crates/serge-web-ssr"]
 resolver = "3"
 
 [workspace.package]
@@ -51,6 +51,7 @@ parley = { version = "=0.13.0" }
 fontique = { version = "=0.13.0", default-features = false }
 winit = { version = "=0.30.13" }
 softbuffer = { version = "=0.4.8" }
+webbrowser = "=1.2.8"
 # Native backends only (Metal, Vulkan, DX12); WGSL shaders.
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
 
@@ -84,7 +85,7 @@ url = "=2.5.9"
 wtransport = { version = "=0.7.2", default-features = false, features = ["ring"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 tokio-util = "0.7"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.154"
 base64 = "=0.22.1"
 sha2 = "=0.11.1"

@@ -5,7 +5,7 @@ mod compact;
 #[cfg(test)]
 mod reference;
 
-use serge_style::{Align, Layout, Length, Style};
+use serge_style::{Align, Layout, Length, Overflow, Position, Style};
 use taffy::prelude::{Dimension, FlexDirection, LengthPercentage, LengthPercentageAuto, Size};
 
 /// A node to lay out: its style, whether its content is measured, and its
@@ -56,6 +56,18 @@ fn lp(l: Length) -> LengthPercentage {
     }
 }
 
+/// One axis's overflow. As in CSS, `Visible` next to a clipping axis
+/// becomes `auto` (here `Scroll`).
+fn overflow(o: Overflow, clips: bool) -> taffy::Overflow {
+    match o {
+        Overflow::Visible if clips => taffy::Overflow::Scroll,
+        Overflow::Visible => taffy::Overflow::Visible,
+        Overflow::Hidden => taffy::Overflow::Hidden,
+        // No scroll bar width is reserved, as with overlay scroll bars.
+        Overflow::Scroll => taffy::Overflow::Scroll,
+    }
+}
+
 fn to_taffy(s: &Style) -> taffy::Style {
     let pad_x = lp(s.padding_x);
     let pad_y = lp(s.padding_y);
@@ -72,11 +84,34 @@ fn to_taffy(s: &Style) -> taffy::Style {
         },
         min_size: Size {
             width: lpa(s.min_width),
-            height: LengthPercentageAuto::auto(),
+            height: lpa(s.min_height),
         },
         max_size: Size {
             width: lpa(s.max_width),
-            height: LengthPercentageAuto::auto(),
+            height: lpa(s.max_height),
+        },
+        flex_wrap: if s.wrap {
+            taffy::FlexWrap::Wrap
+        } else {
+            taffy::FlexWrap::NoWrap
+        },
+        flex_basis: dim(s.basis),
+        overflow: taffy::Point {
+            x: overflow(s.overflow_x, s.clips()),
+            y: overflow(s.overflow_y, s.clips()),
+        },
+        // Every widget is positioned, as on the web, so an absolute child is
+        // placed against its parent.
+        position: match s.position {
+            Position::Relative => taffy::Position::Relative,
+            Position::Absolute => taffy::Position::Absolute,
+            Position::Sticky => taffy::Position::Sticky,
+        },
+        inset: taffy::Rect {
+            left: lpa(s.left),
+            right: lpa(s.right),
+            top: lpa(s.top),
+            bottom: lpa(s.bottom),
         },
         padding: taffy::Rect {
             left: pad_x,
@@ -148,7 +183,7 @@ pub fn compute(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serge_style::{StyleProp, px};
+    use serge_style::{Overflow, Position, StyleProp, pct, px};
 
     #[test]
     fn columns_with_padding_and_gap() {
@@ -185,5 +220,63 @@ mod tests {
         );
         assert_eq!(boxes[2].y, 40.0);
         assert_eq!(boxes[0].height, 72.0);
+    }
+
+    #[test]
+    fn rows_wrap_and_absolute_children_sit_at_their_insets() {
+        let mut row = Style::default();
+        for p in [
+            StyleProp::Layout(Layout::Row),
+            StyleProp::Wrap(true),
+            StyleProp::Gap(px(10.0)),
+            StyleProp::Padding(px(5.0)),
+        ] {
+            row.apply(&p);
+        }
+        let mut card = Style::default();
+        card.apply(&StyleProp::Basis(px(160.0)));
+        card.apply(&StyleProp::Grow(1.0));
+        card.apply(&StyleProp::Height(px(40.0)));
+        let mut badge = Style::default();
+        for p in [
+            StyleProp::Position(Position::Absolute),
+            StyleProp::Top(px(4.0)),
+            StyleProp::Right(px(6.0)),
+            StyleProp::Width(px(12.0)),
+            StyleProp::Height(pct(50.0)),
+        ] {
+            badge.apply(&p);
+        }
+        let mut clip = card.clone();
+        clip.apply(&StyleProp::Overflow(Overflow::Hidden));
+        let node = |style: &Style, children: Vec<usize>| LayoutNode {
+            style: style.clone(),
+            measured: false,
+            children,
+        };
+        let nodes = vec![
+            node(&row, vec![1, 2, 3]),
+            node(&card, vec![4]),
+            node(&card, vec![]),
+            node(&clip, vec![]),
+            node(&badge, vec![]),
+        ];
+        // 375 - 2 * 5 padding = 365: two 160px cards and a gap fit, the
+        // third wraps and grows to the full line.
+        let boxes = compute(&nodes, 0, 375.0, None, |_, _| (0.0, 0.0));
+        assert_eq!((boxes[1].x, boxes[1].y, boxes[1].width), (5.0, 5.0, 178.0));
+        assert_eq!((boxes[2].x, boxes[2].y), (193.0, 5.0));
+        assert_eq!((boxes[3].x, boxes[3].y, boxes[3].width), (5.0, 55.0, 365.0));
+        assert_eq!(boxes[0].height, 100.0);
+        // The badge is out of the flow, at its insets inside its card.
+        assert_eq!(
+            boxes[4],
+            LayoutBox {
+                x: 178.0 - 6.0 - 12.0,
+                y: 4.0,
+                width: 12.0,
+                height: 20.0
+            }
+        );
     }
 }

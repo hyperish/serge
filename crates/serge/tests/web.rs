@@ -7,7 +7,7 @@
 
 use hyve::prelude::*;
 use serge::prelude::*;
-use serge::testing::mount;
+use serge::testing::{hydrate, mount, mount_with_theme};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 use web_sys::{Element as DomElement, HtmlElement, HtmlInputElement};
@@ -81,13 +81,139 @@ fn the_counter_counts_in_the_dom() {
         .unwrap()
         .unwrap()
         .unchecked_into();
-    assert!(
-        card.get_attribute("style")
-            .unwrap()
-            .contains("padding: 16px 16px")
+    // Only the properties `ui!` set are inline; the rest is the class rule.
+    assert_eq!(
+        card.get_attribute("style").as_deref(),
+        Some("padding: 16px; gap: 12px;")
     );
     m.unmount();
     assert_eq!(c.child_element_count(), 0);
+}
+
+#[path = "support/parity.rs"]
+mod parity;
+
+#[path = "support/layout.rs"]
+mod layout;
+
+/// The browser lays out wrapping, absolute and clipping views where taffy
+/// does on native targets (`tests/cpu.rs`), and 375px does not scroll
+/// sideways.
+#[wasm_bindgen_test]
+fn wrapped_and_positioned_views_get_the_native_boxes() {
+    let c = container();
+    let el: &HtmlElement = c.unchecked_ref();
+    el.style()
+        .set_property("width", &format!("{}px", layout::WIDTH))
+        .unwrap();
+    let m = mount(&c, Scope::root(), || ui! { layout::Wrapped {} });
+    let origin = c.get_bounding_client_rect();
+    let views = c.query_selector_all(".serge-view").unwrap();
+    let boxes: Vec<Rect> = (0..views.length())
+        .map(|i| {
+            let view: DomElement = views.item(i).unwrap().unchecked_into();
+            let r = view.get_bounding_client_rect();
+            Rect::new(
+                (r.x() - origin.x()) as f32,
+                (r.y() - origin.y()) as f32,
+                r.width() as f32,
+                r.height() as f32,
+            )
+        })
+        .collect();
+    assert_eq!(boxes, layout::BOXES);
+    assert!(c.scroll_width() <= c.client_width(), "{}", c.scroll_width());
+    m.unmount();
+}
+
+/// What server rendering writes for `parity::Parity` (`tests/ssr.rs`).
+const PARITY: &str = include_str!("fixtures/parity.html");
+
+fn computed(el: &DomElement, property: &str) -> String {
+    web_sys::window()
+        .unwrap()
+        .get_computed_style(el)
+        .unwrap()
+        .unwrap()
+        .get_property_value(property)
+        .unwrap()
+}
+
+/// The browser builds the bytes server rendering wrote, in every theme:
+/// the theme only changes the variables the page (here, the container)
+/// sets, never the markup.
+#[wasm_bindgen_test]
+fn the_dom_matches_server_html_in_both_themes() {
+    let expected = parity::without_server_marks(PARITY);
+    let mut muted = Vec::new();
+    for theme in [None, Some(serge::Theme::LIGHT), Some(serge::Theme::DARK)] {
+        let c = container();
+        let m = match theme {
+            None => mount(&c, Scope::root(), || ui! { parity::Parity {} }),
+            Some(t) => mount_with_theme(&c, Scope::root(), t, || ui! { parity::Parity {} }),
+        };
+        assert_eq!(c.inner_html(), expected, "{theme:?}");
+        let text = c
+            .query_selector_all(".serge-text")
+            .unwrap()
+            .item(1)
+            .unwrap();
+        muted.push(computed(text.unchecked_ref(), "color"));
+        m.unmount();
+        assert_eq!(c.get_attribute("style").unwrap_or_default(), "");
+        c.remove();
+    }
+    // `color: var(--serge-muted)` is each theme's muted color.
+    assert_eq!(muted[1], "rgb(99, 106, 120)");
+    assert_eq!(muted[2], "rgb(154, 161, 173)");
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function watchStyleWrites(root) {
+  const o = new MutationObserver(() => {});
+  o.observe(root, { subtree: true, attributes: true, attributeFilter: ["style"] });
+  return () => { const n = o.takeRecords().filter(r => r.target !== root).length; o.disconnect(); return n; };
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(js_name = watchStyleWrites)]
+    fn watch_style_writes(root: &DomElement) -> js_sys::Function;
+}
+
+/// Hydration adopts the server's elements and never writes `style` on them
+/// (the container's own variables are the adaptive layout's): the server's
+/// HTML is already right for the page's theme.
+#[wasm_bindgen_test]
+fn hydration_keeps_server_html_and_writes_no_style() {
+    let c = container();
+    c.set_attribute("data-theme", "dark").unwrap();
+    c.set_inner_html(PARITY);
+    let card = c.first_element_child().unwrap();
+    let writes = watch_style_writes(&c);
+    let m = hydrate(&c, Scope::root(), || ui! { parity::Parity {} });
+    let n = writes
+        .call0(&wasm_bindgen::JsValue::NULL)
+        .unwrap()
+        .as_f64()
+        .unwrap();
+    assert_eq!(n, 0.0, "hydration wrote style attributes");
+    let now = c.first_element_child().unwrap();
+    assert!(
+        card.is_same_node(Some(now.as_ref())),
+        "the card was rebuilt"
+    );
+    assert_eq!(c.inner_html(), parity::without_server_marks(PARITY));
+    let text = c
+        .query_selector_all(".serge-text")
+        .unwrap()
+        .item(1)
+        .unwrap();
+    assert_eq!(
+        computed(text.unchecked_ref(), "color"),
+        "rgb(154, 161, 173)"
+    );
+    m.unmount();
+    c.remove();
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -323,6 +449,288 @@ async fn links_and_history_drive_the_router() {
 }
 
 #[component]
+pub fn Activation() -> Element {
+    ui! {
+        Stack {
+            Text { "Links" }
+            Link { to: "/projects/8", "Routed" }
+            Link { to: "projects/9", "Relative" }
+            Link { to: "https://example.com/x", "Other origin" }
+            Link { to: "mailto:a@example.com", "Mail" }
+            Link { to: "#section", "Anchor" }
+            Link { to: "/projects/7#files", "Path with fragment" }
+            Link { to: "/not-drawn", "Not drawn" }
+            Link { to: "/projects/10", "Targeted" }
+            Link { to: "/projects/11", "Downloaded" }
+        }
+    }
+}
+
+/// Records whether the app prevented each click that bubbles to `root`,
+/// then prevents it, so a click the app leaves to the browser does not
+/// navigate the test page away.
+fn record_clicks(root: &DomElement) -> std::rc::Rc<std::cell::RefCell<Vec<bool>>> {
+    use wasm_bindgen::closure::Closure;
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let f = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
+        log.borrow_mut().push(e.default_prevented());
+        e.prevent_default();
+    });
+    root.add_event_listener_with_callback("click", f.as_ref().unchecked_ref())
+        .unwrap();
+    f.forget();
+    seen
+}
+
+fn click_with(el: &HtmlElement, init: &web_sys::MouseEventInit) {
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let e = web_sys::MouseEvent::new_with_mouse_event_init_dict("click", init).unwrap();
+    el.dispatch_event(&e).unwrap();
+}
+
+/// Link activation (`docs/03-adapters-and-pipeline.md` §1.1): only a plain
+/// primary click on a same-origin address the client router draws goes to
+/// the router; the browser keeps every other click.
+#[wasm_bindgen_test]
+fn only_plain_clicks_on_drawn_same_origin_paths_go_to_the_router() {
+    let app = SergeApp::new()
+        .feature(
+            feature()
+                .route("/", Activation)
+                .route("/projects/{id}", ProjectScreen),
+        )
+        .start_path("/")
+        .assemble()
+        .unwrap();
+    let c = container();
+    let prevented = record_clicks(&c);
+    let _m = mount(&c, app.scope.clone(), move || app.element());
+    let link = |text| find(&c, ".serge-link", text);
+    let last = || {
+        *prevented
+            .borrow()
+            .last()
+            .expect("a click reached the container")
+    };
+
+    // Left to the browser: not prevented, the screen stays.
+    for text in [
+        "Other origin",
+        "Mail",
+        "Anchor",
+        "Path with fragment",
+        "Not drawn",
+    ] {
+        link(text).click();
+        assert!(!last(), "{text} was routed");
+        assert_eq!(texts(&c, ".serge-text"), ["Links"], "{text}");
+    }
+    link("Targeted").set_attribute("target", "_blank").unwrap();
+    link("Targeted").click();
+    assert!(!last(), "a link with a target was routed");
+    link("Downloaded").set_attribute("download", "").unwrap();
+    link("Downloaded").click();
+    assert!(!last(), "a link with download was routed");
+    for (name, init) in [
+        ("alt", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_alt_key(true);
+            i
+        }),
+        ("ctrl", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_ctrl_key(true);
+            i
+        }),
+        ("meta", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_meta_key(true);
+            i
+        }),
+        ("shift", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_shift_key(true);
+            i
+        }),
+        ("middle button", {
+            let i = web_sys::MouseEventInit::new();
+            i.set_button(1);
+            i
+        }),
+    ] {
+        click_with(&link("Routed"), &init);
+        assert!(!last(), "a {name} click was routed");
+        assert_eq!(texts(&c, ".serge-text"), ["Links"], "{name}");
+    }
+
+    // Routed: prevented, and the router draws the screen. A relative `to`
+    // resolves against the page's address, as the browser would.
+    click_with(&link("Routed"), &web_sys::MouseEventInit::new());
+    assert!(last(), "a plain click on a drawn path was not routed");
+    assert_eq!(texts(&c, ".serge-text"), ["Project 8"]);
+    find(&c, ".serge-button", "Back").click();
+    assert_eq!(texts(&c, ".serge-text"), ["Links"]);
+    // The test runner serves its page at `/`, so `projects/9` is
+    // `/projects/9` there.
+    let page = web_sys::window().unwrap().location().pathname().unwrap();
+    assert_eq!(page, "/");
+    link("Relative").click();
+    assert!(last(), "a relative path was not routed");
+    assert_eq!(texts(&c, ".serge-text"), ["Project 9"]);
+}
+
+#[component]
+pub fn Missing() -> Element {
+    ui! {
+        Stack {
+            Text { "Nothing here" }
+            Link { to: "/", "Start" }
+        }
+    }
+}
+
+/// The client router draws the app's not-found screen for an address no
+/// route matches (`docs/03-adapters-and-pipeline.md` §3.5), so a server's
+/// 404 page keeps its content after the app mounts; links out of it are
+/// routed as usual.
+#[wasm_bindgen_test]
+fn unknown_addresses_draw_the_not_found_screen() {
+    let app = SergeApp::new()
+        .feature(feature().route("/", Home))
+        .not_found(Missing)
+        .start_path("/nope/at/all")
+        .assemble()
+        .unwrap();
+    let c = container();
+    let prevented = record_clicks(&c);
+    let _m = mount(&c, app.scope.clone(), move || app.element());
+    assert_eq!(texts(&c, ".serge-text"), ["Nothing here"]);
+    find(&c, ".serge-link", "Start").click();
+    assert_eq!(prevented.borrow().as_slice(), [true]);
+    assert_eq!(texts(&c, ".serge-text"), ["Home"]);
+}
+
+#[component]
+pub fn Listed() -> Element {
+    ui! {
+        Stack {
+            Text { "Listed" }
+            Link { to: "/projects/1", "Listed project" }
+            Link { to: "/projects/2", "Unlisted project" }
+        }
+    }
+}
+
+/// A parameterised `hydrate` route draws only the paths the builder listed
+/// in the page (`#serge-listed`, `docs/03-adapters-and-pipeline.md` §3.2):
+/// another path of the pattern is not a page of the site, so the router
+/// leaves its link to the browser and draws the not-found screen there.
+#[wasm_bindgen_test]
+fn only_the_listed_paths_of_a_hydrated_pattern_are_drawn() {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let block = doc.create_element("script").unwrap();
+    block.set_attribute("type", "application/json").unwrap();
+    block.set_id("serge-listed");
+    block.set_text_content(Some(r#"{"/projects/{id}":["/projects/1"]}"#));
+    doc.body().unwrap().append_child(&block).unwrap();
+    let app = SergeApp::new()
+        .feature(
+            feature()
+                .route("/", Listed)
+                .hydrate_route("/projects/{id}", ProjectScreen)
+                // The wasm build drops the listing; the block carries it.
+                .paths(|| ["/projects/1"]),
+        )
+        .not_found(Missing)
+        .start_path("/")
+        .assemble()
+        .unwrap();
+    let router = app.router();
+    assert!(router.draws("/projects/2"), "before the block is read");
+    serge_web_dom::apply_listed_paths(&doc, &app);
+    block.remove();
+    assert!(router.draws("/projects/1"));
+    assert!(!router.draws("/projects/2"));
+
+    let c = container();
+    let prevented = record_clicks(&c);
+    let _m = mount(&c, app.scope.clone(), move || app.element());
+    find(&c, ".serge-link", "Unlisted project").click();
+    find(&c, ".serge-link", "Listed project").click();
+    assert_eq!(prevented.borrow().as_slice(), [false, true]);
+    assert_eq!(texts(&c, ".serge-text"), ["Project 1"]);
+    router.navigate("/projects/2");
+    assert_eq!(texts(&c, ".serge-text"), ["Nothing here"]);
+}
+
+#[component]
+pub fn TitledHome() -> Element {
+    ui! {
+        Stack {
+            // A `Head` anywhere in the tree counts, here inside a card.
+            Card { Head { title: "Home page", description: "The start" } }
+            Text { "Home" }
+            Link { to: "/plain", "Plain" }
+            Link { to: "/live", "Live" }
+        }
+    }
+}
+
+#[component]
+pub fn Plain() -> Element {
+    ui! { Stack { Text { "Plain" } Link { to: "/live", "Live" } } }
+}
+
+#[component]
+pub fn LiveTitle() -> Element {
+    let n = signal(1);
+    ui! {
+        Stack {
+            Head { title: format!("Count {}", n()) }
+            Button { text: "More", clicked => { n.set(n.get() + 1); } }
+        }
+    }
+}
+
+/// `document.title` follows the page's `Head` (`docs/03-adapters-and-pipeline.md`
+/// §3.4): the screen's title over the layout's, the layout's when the
+/// screen sets none, a title that reads a signal as it changes, and the
+/// app's title once nothing sets one.
+#[wasm_bindgen_test]
+fn the_document_title_follows_the_mounted_heads() {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let before = doc.title();
+    let title = serge_web_dom::follow_head_title("Site");
+    let app = SergeApp::new()
+        .layout(|screen| ui! { View { Head { title: "Site default" } {screen} } })
+        .feature(
+            feature()
+                .route("/", TitledHome)
+                .route("/plain", Plain)
+                .route("/live", LiveTitle),
+        )
+        .start_path("/")
+        .assemble()
+        .unwrap();
+    let c = container();
+    let mounted = mount(&c, app.scope.clone(), move || app.element());
+    title.apply();
+    assert_eq!(doc.title(), "Home page");
+    find(&c, ".serge-link", "Plain").click();
+    assert_eq!(doc.title(), "Site default");
+    find(&c, ".serge-link", "Live").click();
+    assert_eq!(doc.title(), "Count 1");
+    find(&c, ".serge-button", "More").click();
+    assert_eq!(doc.title(), "Count 2");
+    mounted.unmount();
+    assert_eq!(doc.title(), "Site");
+    serge_core::set_head_sink(None);
+    doc.set_title(&before);
+}
+
+#[component]
 pub fn LinkTargets() -> Element {
     let to = signal(String::from("notes/1"));
     ui! {
@@ -508,6 +916,61 @@ fn list_items_are_cloned_from_templates() {
     assert_eq!((s.created, s.cloned), (6, 102), "{s:?}");
     assert_eq!(texts(&root, ".serge-text").last().unwrap(), "row 100");
     m.unmount();
+}
+
+trait Tone {
+    const COLOR: StyleColor;
+}
+struct Calm;
+impl Tone for Calm {
+    const COLOR: StyleColor = StyleColor::Theme(ThemeColor::Muted, 100);
+}
+struct Loud;
+impl Tone for Loud {
+    const COLOR: StyleColor = StyleColor::Theme(ThemeColor::Danger, 100);
+}
+
+fn toned<T: Tone>(label: &'static str) -> Element {
+    ui! { Text { color: T::COLOR, "{label}" } }
+}
+
+/// A generic parameter's `T::X` is a path `ui!` bakes, but it differs
+/// between instantiations of one place: each clone still gets its own.
+#[wasm_bindgen_test]
+fn generic_paths_differ_between_clones_of_one_template() {
+    let root = container();
+    let m = mount(&root, Scope::root(), || {
+        ui! {
+            Stack {
+                {toned::<Calm>("calm")}
+                {toned::<Loud>("loud")}
+                {toned::<Calm>("calm again")}
+            }
+        }
+    });
+    let styles: Vec<_> = (0..3)
+        .map(|i| {
+            root.query_selector_all(".serge-text")
+                .unwrap()
+                .item(i)
+                .unwrap()
+                .unchecked_into::<DomElement>()
+                .get_attribute("style")
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        styles,
+        [
+            "color: var(--serge-muted);",
+            "color: var(--serge-danger);",
+            "color: var(--serge-muted);"
+        ]
+    );
+    let s = m.stats();
+    assert_eq!((s.templates, s.cloned), (2, 4), "{s:?}");
+    m.unmount();
+    root.remove();
 }
 
 /// Values written as variables differ between widgets built at the same

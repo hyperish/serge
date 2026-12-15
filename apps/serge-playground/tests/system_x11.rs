@@ -279,6 +279,7 @@ fn main() {
             title: "Serge X11 menus".into(),
             width: 480.,
             height: 320.,
+            ..Default::default()
         },
         Scope::root(),
         move || {

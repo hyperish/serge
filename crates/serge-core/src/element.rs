@@ -6,7 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use hyve::Scope;
-use serge_style::{Style, StyleProp, Theme};
+use serge_style::{Style, StyleProp};
 
 use crate::paint::{PaintCtx, Rect};
 
@@ -120,77 +120,66 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The DOM element and class used by the browser and server renderers.
-    pub fn html(self) -> (&'static str, &'static str) {
+    /// The properties a widget of this kind starts from, over
+    /// [`Style::default`]: the same in every theme (colors are roles). The
+    /// web writes them as the kind's class rule in `serge.css`; native
+    /// targets resolve them with the widget's own.
+    pub const fn base_props(self) -> &'static [StyleProp] {
+        use StyleProp as P;
+        use serge_style::{Align, Layout, Length::Px, Length::Rem, StyleColor, ThemeColor::*};
+        // Constructors only, so each slice is promoted to a static.
+        use StyleColor::Theme as T;
         match self {
-            Kind::View => ("div", "serge-view"),
-            Kind::Stack => ("div", "serge-stack"),
-            Kind::Card => ("div", "serge-card"),
-            Kind::Text => ("div", "serge-text"),
-            Kind::Button => ("button", "serge-button"),
-            Kind::Slider => ("input", "serge-slider"),
-            Kind::Input => ("input", "serge-input"),
-            Kind::Checkbox => ("label", "serge-checkbox"),
-            Kind::Canvas => ("div", "serge-canvas"),
-            Kind::ProgressBar => ("div", "serge-progress"),
-            Kind::Link => ("a", "serge-link"),
+            Kind::View | Kind::Text => &[],
+            Kind::Stack => &[P::Gap(Rem(0.5))],
+            Kind::Card => &[
+                P::Padding(Rem(1.0)),
+                P::Gap(Rem(0.5)),
+                P::Background(T(Surface, 100)),
+                P::Radius(Rem(0.75)),
+                P::BorderWidth(Px(1.0)),
+                P::BorderColor(T(Border, 100)),
+            ],
+            Kind::Button => &[
+                P::PaddingX(Rem(0.875)),
+                P::PaddingY(Rem(0.5)),
+                P::Radius(Rem(0.5)),
+                P::Background(T(Primary, 100)),
+                P::Color(T(OnPrimary, 100)),
+                P::FontWeight(600),
+                P::Align(Align::Center),
+                P::Justify(Align::Center),
+            ],
+            Kind::Slider => &[P::Height(Rem(1.5)), P::MinWidth(Rem(7.5))],
+            Kind::Input => &[
+                P::PaddingX(Rem(0.625)),
+                P::PaddingY(Rem(0.375)),
+                P::Radius(Rem(0.375)),
+                P::BorderWidth(Px(1.0)),
+                P::BorderColor(T(Border, 100)),
+                P::Background(T(Surface, 100)),
+                P::MinWidth(Rem(10.0)),
+            ],
+            Kind::Checkbox => &[
+                P::Layout(Layout::Row),
+                P::Gap(Rem(0.5)),
+                P::Align(Align::Center),
+            ],
+            Kind::Canvas => &[P::Height(Rem(7.5))],
+            Kind::ProgressBar => &[
+                P::Height(Rem(0.5)),
+                P::Radius(Rem(0.25)),
+                P::Background(T(Border, 100)),
+            ],
+            Kind::Link => &[P::Color(T(Primary, 100))],
         }
     }
 
-    /// The style a widget of this kind starts from.
-    pub fn base_style(self, theme: &Theme) -> Style {
-        use serge_style::{Align, Length::Px};
-        let mut s = Style {
-            color: theme.text,
-            ..Style::default()
-        };
-        match self {
-            Kind::View | Kind::Text => {}
-            Kind::Stack => s.gap = Px(8.0),
-            Kind::Card => {
-                s.padding_x = Px(16.0);
-                s.padding_y = Px(16.0);
-                s.gap = Px(8.0);
-                s.background = theme.surface;
-                s.radius = Px(12.0);
-                s.border_width = Px(1.0);
-                s.border_color = theme.border;
-            }
-            Kind::Button => {
-                s.padding_x = Px(14.0);
-                s.padding_y = Px(8.0);
-                s.radius = Px(8.0);
-                s.background = theme.primary;
-                s.color = theme.on_primary;
-                s.font_weight = 600;
-                s.align = Align::Center;
-                s.justify = Align::Center;
-            }
-            Kind::Slider => {
-                s.height = Px(24.0);
-                s.min_width = Px(120.0);
-            }
-            Kind::Input => {
-                s.padding_x = Px(10.0);
-                s.padding_y = Px(6.0);
-                s.radius = Px(6.0);
-                s.border_width = Px(1.0);
-                s.border_color = theme.border;
-                s.background = theme.surface;
-                s.min_width = Px(160.0);
-            }
-            Kind::Checkbox => {
-                s.layout = serge_style::Layout::Row;
-                s.gap = Px(8.0);
-                s.align = Align::Center;
-            }
-            Kind::Canvas => s.height = Px(120.0),
-            Kind::ProgressBar => {
-                s.height = Px(8.0);
-                s.radius = Px(4.0);
-                s.background = theme.border;
-            }
-            Kind::Link => s.color = theme.primary,
+    /// The resolved style a widget of this kind starts from.
+    pub fn base_style(self) -> Style {
+        let mut s = Style::default();
+        for p in self.base_props() {
+            s.apply(p);
         }
         s
     }
@@ -409,13 +398,22 @@ impl Widget {
             .map(|(_, v)| v)
     }
 
-    /// The resolved style now (tracked inside an effect).
-    pub fn resolve_style(kind: Kind, theme: &Theme, props: &[Prop<StyleProp>]) -> Style {
-        let mut s = kind.base_style(theme);
+    /// The resolved style now (tracked inside an effect), for native
+    /// targets: colors stay theme roles until the scene is collected.
+    pub fn resolve_style(kind: Kind, props: &[Prop<StyleProp>]) -> Style {
+        let mut s = kind.base_style();
         for p in props {
             s.apply(&p.get());
         }
         s
+    }
+
+    /// The CSS of the style properties set on this widget now, the same in
+    /// every theme (tracked inside an effect): its inline `style` on the
+    /// web. The kind's defaults are its class rule.
+    pub fn style_css(props: &[Prop<StyleProp>]) -> String {
+        let values: Vec<StyleProp> = props.iter().map(Prop::get).collect();
+        serge_style::props_css(&values)
     }
 }
 

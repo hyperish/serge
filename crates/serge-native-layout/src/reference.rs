@@ -152,6 +152,103 @@ fn flat_scene_boxes_match_the_published_adapter() {
     }
 }
 
+/// A wrapping row of cards, each with a corner badge placed absolutely, an
+/// overlay filling a clipped box, and a nudged (relative) title.
+fn positioned_scene() -> Vec<LayoutNode> {
+    use serge_style::{Overflow, Position};
+    let node = |style: Style, measured: bool, children: Vec<usize>| LayoutNode {
+        style,
+        measured,
+        children,
+    };
+    let mut nodes = vec![node(
+        Style {
+            layout: Layout::Row,
+            wrap: true,
+            gap: Length::Px(8.0),
+            padding_x: Length::Px(12.0),
+            ..Style::default()
+        },
+        false,
+        Vec::new(),
+    )];
+    for card in 0..5 {
+        let i = nodes.len();
+        nodes[0].children.push(i);
+        nodes.push(node(
+            Style {
+                basis: Length::Rem(10.0),
+                grow: 1.0,
+                padding_x: Length::Px(10.0),
+                padding_y: Length::Px(6.0),
+                overflow_x: if card == 2 {
+                    Overflow::Hidden
+                } else {
+                    Overflow::Visible
+                },
+                max_height: Length::Px(if card == 3 { 30.0 } else { 900.0 }),
+                ..Style::default()
+            },
+            false,
+            vec![i + 1, i + 2, i + 3],
+        ));
+        nodes.push(node(
+            Style {
+                position: Position::Relative,
+                top: Length::Px(2.0),
+                left: Length::Px(-3.0),
+                ..Style::default()
+            },
+            true,
+            Vec::new(),
+        ));
+        nodes.push(node(
+            Style {
+                position: Position::Absolute,
+                top: Length::Px(4.0),
+                right: Length::Px(4.0),
+                width: Length::Px(18.0),
+                height: Length::Px(18.0),
+                ..Style::default()
+            },
+            false,
+            Vec::new(),
+        ));
+        nodes.push(node(
+            Style {
+                position: if card == 4 {
+                    Position::Sticky
+                } else {
+                    Position::Absolute
+                },
+                top: Length::Px(0.0),
+                right: Length::Px(0.0),
+                bottom: Length::Percent(50.0),
+                left: Length::Px(0.0),
+                min_height: Length::Px(4.0),
+                ..Style::default()
+            },
+            card % 2 == 0,
+            Vec::new(),
+        ));
+    }
+    nodes
+}
+
+#[test]
+fn wrapped_and_positioned_boxes_match_taffy_tree() {
+    let nodes = positioned_scene();
+    for width in [320.0, 375.0, 600.5, 1280.0] {
+        for height in [None, Some(700.0)] {
+            assert_eq!(
+                super::compute(&nodes, 0, width, height, measure),
+                compute(&nodes, 0, width, height, measure),
+                "{width} {height:?}"
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore = "timing comparison, run with --release --ignored --nocapture"]
 fn benchmark_scene_layout() {
