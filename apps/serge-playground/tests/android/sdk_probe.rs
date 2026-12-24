@@ -403,7 +403,11 @@ fn check(app: &AndroidApp, resumed: &AtomicBool) -> Result<()> {
     )?;
     let audio = Microphone::open(&sys, 1024)?;
     let end = Instant::now() + Duration::from_secs(8);
-    while sensor.samples().total_pushed() < 2 || audio.samples().total_pushed() < 512 {
+    // A sample is counted before it can be read, so this waits for the read.
+    let mut samples = [SensorSample::default(); 2];
+    while sensor.samples().read_latest_snapshot(&mut samples) < 2
+        || audio.samples().total_pushed() < 512
+    {
         if Instant::now() >= end {
             return Err(io::Error::other(format!(
                 "sensor={} microphone={}",
@@ -414,8 +418,6 @@ fn check(app: &AndroidApp, resumed: &AtomicBool) -> Result<()> {
         }
         thread::sleep(Duration::from_millis(30));
     }
-    let mut samples = [SensorSample::default(); 2];
-    assert_eq!(sensor.samples().read_latest_snapshot(&mut samples), 2);
     assert!(samples[1].timestamp_ns > samples[0].timestamp_ns);
     assert!(samples[1].xyz.iter().all(|n| n.is_finite()));
     assert!(audio.sample_rate() > 0);
