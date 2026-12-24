@@ -192,7 +192,7 @@ fn said_version(program: &Path) -> Option<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::exporter::tests::script;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     fn temp() -> PathBuf {
@@ -205,12 +205,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    fn script(path: &Path, body: &str) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// Stand-ins in `dir`: no `wasm-bindgen` on the path, a `cargo` whose
