@@ -277,7 +277,6 @@ fn path_c(path: &Path) -> Option<std::ffi::CString> {
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A package at `dir` for the exporter tests.
     pub(crate) fn package(dir: &Path) -> Package {
@@ -297,9 +296,25 @@ pub(crate) mod tests {
     /// A shell script standing in for an app's exporter executable.
     pub(crate) fn stub(dir: &Path, body: &str) -> Exporter {
         let path = dir.join("exporter.sh");
-        std::fs::write(&path, format!("#!/bin/sh\nset -e\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script(&path, &format!("set -e\n{body}"));
         Exporter::Binary(path)
+    }
+
+    /// Writes an executable shell script for a test to run.
+    ///
+    /// Another process writes it. Linux refuses to start a file that is open
+    /// for writing anywhere ("Text file busy"), and a program that another
+    /// test starts at that moment holds a copy of every file open here until
+    /// it has started.
+    pub(crate) fn script(path: &Path, body: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let status = Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$1" > "$0" && chmod 755 "$0""#])
+            .arg(path)
+            .arg(format!("#!/bin/sh\n{body}\n"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "could not write {}", path.display());
     }
 
     pub(crate) fn request() -> ExportRequest {
