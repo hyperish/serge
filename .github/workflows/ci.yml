@@ -3,14 +3,14 @@ name: CI
 on:
   workflow_call:
   push:
-    branches: [main, "feat/**"]
+    branches: [main, "feat/**", "release/**"]
   pull_request:
     branches: [main]
 
 env:
   # Use the sibling revisions exercised together in platform acceptance.
-  HYVE_REF: ffaebcd21812892b8b4acdb58820f2dc91fc1ff6
-  ORBIC_REF: e924558e5b593debcafcbc10601a59694b2b21bc
+  HYVE_REF: 3eaf8fe2e3f4652887323a6b691b9e264daaa5ba
+  ORBIC_REF: 8c8d3a5824d71b7601046a666bcac0212662b1ec
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"

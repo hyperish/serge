@@ -40,6 +40,16 @@ together. Entries that break existing users start with **Breaking:**.
   read them.
   ([#27](https://github.com/hyperish/serge/pull/27))
 
+## [0.1.5] - 2026-12-24
+
+Released together with hyve 0.1.5 and orbic 0.1.5, as a hotfix on 0.1.4 from
+its own branch: nothing under Unreleased is in it.
+
+### Fixed
+
+- A project without a `Cargo.lock` resolves serge again. serge now requires
+  `serde = "=1.0.230"`; 0.1.4 requires `=1.0.229`, which crates.io has yanked.
+
 ## [0.1.4] - 2026-12-06
 
 ### Added
@@ -256,7 +266,8 @@ This entry covers the prereleases 0.1.0-alpha.0 (the first 0.1.0 prerelease,
   element and render-target types, published under `MIT OR Apache-2.0`.
   ([5930afc](https://github.com/hyperish/serge/commit/5930afc))
 
-[Unreleased]: https://github.com/hyperish/serge/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/hyperish/serge/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/hyperish/serge/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/hyperish/serge/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/hyperish/serge/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/hyperish/serge/compare/v0.1.1...v0.1.2
