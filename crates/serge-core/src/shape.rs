@@ -65,7 +65,7 @@ impl Shape {
     /// Whether the element has no content (`<input>`): no text, no
     /// children, no closing tag.
     pub const fn is_void(&self) -> bool {
-        matches!(self.tag.as_bytes(), b"input" | b"img")
+        matches!(self.tag.as_bytes(), b"input" | b"img" | b"hr" | b"br")
     }
 }
 
@@ -88,7 +88,7 @@ const fn shape(tag: &'static str, class: &'static str) -> Shape {
 
 impl Kind {
     /// Every built-in widget kind.
-    pub const ALL: [Kind; 28] = [
+    pub const ALL: [Kind; 33] = [
         Kind::View,
         Kind::Stack,
         Kind::Card,
@@ -117,6 +117,11 @@ impl Kind {
         Kind::TableCell,
         Kind::Disclosure,
         Kind::SkipLink,
+        Kind::Prose,
+        Kind::Quote,
+        Kind::Rule,
+        Kind::Strike,
+        Kind::Break,
     ];
 
     /// The widget's HTML shape in its plain form ([`Kind::shape_as`]).
@@ -339,6 +344,15 @@ impl Kind {
                 text: Part::Element,
                 ..shape("a", "serge-skip-link")
             },
+            // Its title is for targets that do not draw it.
+            Kind::Prose => shape("div", "serge-prose"),
+            Kind::Quote => shape("blockquote", "serge-quote"),
+            Kind::Rule => shape("hr", "serge-rule"),
+            Kind::Strike => Shape {
+                text: Part::Element,
+                ..shape("del", "serge-strike")
+            },
+            Kind::Break => shape("br", "serge-break"),
         }
     }
 
@@ -369,7 +383,13 @@ impl Kind {
             Kind::TableRow if child != Kind::TableCell => holds("`TableCell`s"),
             Kind::List if child != Kind::ListItem => holds("`ListItem`s"),
             Kind::Link if child == Kind::Link => holds("no other link"),
-            Kind::Paragraph | Kind::Heading | Kind::Strong | Kind::Em | Kind::Code | Kind::Span
+            Kind::Paragraph
+            | Kind::Heading
+            | Kind::Strong
+            | Kind::Em
+            | Kind::Code
+            | Kind::Span
+            | Kind::Strike
                 if !child.is_phrasing() =>
             {
                 holds("text and inline widgets (`Strong`, `Em`, `Code`, `Span`, `Link`, `Image`)")
@@ -408,6 +428,7 @@ impl Kind {
                     | Kind::Slider
                     | Kind::Checkbox
                     | Kind::SkipLink
+                    | Kind::Break
             )
     }
 }
@@ -469,6 +490,19 @@ pub fn html_attributes(shape: &Shape, attr: Attr, value: &AttrValue) -> (Part, V
             vec![("open", value.as_bool().then(String::new))],
         ),
         _ => (Part::None, Vec::new()),
+    }
+}
+
+/// Escapes an HTML text node. Quotes are only special in attributes, and a
+/// page of code has many.
+pub fn escape_text(value: &str, out: &mut String) {
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(c),
+        }
     }
 }
 

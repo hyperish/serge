@@ -1,0 +1,73 @@
+%YAML 1.2
+---
+# TypeScript for the code blocks of serge documents: the words, literals and
+# names a reader looks for, not a parser. Written for serge (MIT), not
+# derived from another grammar.
+name: TypeScript
+file_extensions: [ts]
+scope: source.ts
+variables:
+  name: '[\p{L}_$][\p{L}\p{N}_$]*'
+contexts:
+  main:
+    - match: '//.*$'
+      scope: comment.line.ts
+    - match: '/\*'
+      push:
+        - meta_scope: comment.block.ts
+        - match: '\*/'
+          pop: true
+    - include: strings
+    - match: '@{{name}}'
+      scope: entity.other.attribute-name.ts
+    # A name after a dot is never a keyword (`map.delete(k)`).
+    - match: '(\.)({{name}})(?=\s*\()'
+      captures:
+        2: variable.function.ts
+    - match: '\.{{name}}'
+    - match: '\b(?:abstract|as|asserts|async|await|break|case|catch|class|const|continue|debugger|declare|default|delete|do|else|enum|export|extends|finally|for|from|function|get|if|implements|import|in|infer|instanceof|interface|is|keyof|let|namespace|new|of|override|private|protected|public|readonly|return|satisfies|set|static|super|switch|this|throw|try|type|typeof|var|while|with|yield)\b(?!\s*:)'
+      scope: keyword.control.ts
+    - match: '\b(?:true|false|null|undefined|NaN|Infinity)\b'
+      scope: constant.language.ts
+    - match: '\b(?:any|bigint|boolean|never|number|object|string|symbol|unknown|void)\b(?!\s*[:(])'
+      scope: support.type.ts
+    - match: '\b(?:0[xX][0-9A-Fa-f_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?\d+)?)n?\b'
+      scope: constant.numeric.ts
+    - match: '{{name}}(?=\s*\()'
+      scope: variable.function.ts
+    - match: '\b\p{Lu}[\p{L}\p{N}_$]*'
+      scope: support.class.ts
+    - match: '{{name}}'
+  strings:
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.ts
+        - match: '\\.'
+        - match: '"|$'
+          pop: true
+    - match: "'"
+      push:
+        - meta_scope: string.quoted.single.ts
+        - match: '\\.'
+        - match: "'|$"
+          pop: true
+    - match: '`'
+      push:
+        - meta_scope: string.template.ts
+        - match: '\\.'
+        - match: '\$\{'
+          push:
+            - meta_content_scope: source.embedded.ts
+            - match: '\}'
+              pop: true
+            - match: '\{'
+              push: braces
+            - include: main
+        - match: '`'
+          pop: true
+  braces:
+    - match: '\}'
+      pop: true
+    - match: '\{'
+      push: braces
+    - include: main

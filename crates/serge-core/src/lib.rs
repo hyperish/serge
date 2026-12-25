@@ -4,6 +4,7 @@
 //! ([`ScenePrimitive`]) and the `Canvas` escape hatch ([`PaintCtx`]).
 
 pub mod builder;
+pub mod content;
 pub mod css;
 mod element;
 mod form;

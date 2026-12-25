@@ -209,6 +209,9 @@ pub fn InstallPage() -> Element {
 - **`Prose`**: `Prose { doc: page.body }`. 빌드 때만 도는 `serge-content`(네이티브 전용 크레이트, wasm에 들어가지 않음)가 Markdown과 TOML front matter로 만든 타입 있는 문서(`serge-core`의 문서 모델)를 그립니다.
   - 웹과 SSR은 문단(`<p>` 안의 strong·em·code·a), 목록, `<pre><code>`, 표, 이미지, 앵커가 있는 제목을 냅니다. 코드 블록은 빌드 때 하이라이팅한 토큰을 테마 토큰 클래스로 냅니다.
   - 이번 단계에서는 웹과 SSR 전용입니다. `Prose`와 문서 모델은 `serge-core`에 있어 모든 타깃에서 컴파일되고(`02-architecture.md` §2의 `serge-content`), 예외는 네이티브 창의 렌더러에만 해당합니다. 네이티브 창은 문서 제목을 이름으로 단 빈 자리 상자를 그리고, 개발 빌드는 한 번 경고합니다. 결정 기록은 `04-open-questions.md`에 있습니다.
+  - 문서 파일을 앱에 넣는 길과 Markdown의 규칙은 아래 ["Markdown 문서"](#markdown)에 있습니다(제안, 2026-12-25).
+- **`web::data_*` (제안, 2026-12-25)**: `web::data_pagefind_body: ""`는 `data-pagefind-body=""`입니다. 이름의 `_`는 `-`가 되고(`web::aria_label`과 같음), 값은 다른 `web::` 속성처럼 시그널을 읽을 수 있습니다. 이름은 `ui!`가 컴파일할 때 정해지고, `data-serge-*`는 serge가 쓰므로 컴파일 오류입니다.
+- **JavaScript가 없을 때 (제안, 2026-12-25)**: `web::class: "serge-no-script"`를 단 위젯은 스크립트가 꺼진 브라우저에서만 보이고, `web::class: "serge-script-only"`를 단 위젯은 스크립트가 켜진 브라우저에서만 보입니다. `serge.css`의 `@media (scripting: ..)` 규칙이라 HTML은 언제나 같고 하이드레이션도 그대로입니다. 이 미디어 기능을 모르는 브라우저에서는 둘 다 보입니다. `<noscript>`는 스크립트가 켜졌을 때와 꺼졌을 때 파서가 내용을 다르게 읽어(글자 하나, 요소들) 서버와 클라이언트의 트리가 달라지므로 쓰지 않습니다.
 - **head**: `Head { .. }`는 본문에 아무것도 그리지 않고 페이지의 `<head>`를 채웁니다. `00-overview.md` §1의 컴포넌트 내 `<Title>`, `<Meta>`, OpenGraph 선언을 이 노드 하나로 씁니다.
   - 항목: `title`, `description`, `canonical`, `og_*`(제목·설명·이미지), `twitter_card`, `json_ld`, `icons`, `theme_color`, `noindex`. `og_image`는 `public/`에 둔 정적 이미지의 경로입니다(공개 때는 페이지 종류별로 손으로 만든 이미지).
   - `canonical`은 적지 않으면 사이트 origin(`[package.metadata.serge] site = { origin = "https://hyperish.co" }`)과 라우트 경로로 만듭니다. `json_ld`는 직렬화한 JSON의 `<`를 모두 `\u003c`로 바꿔 `<script type="application/ld+json">`에 넣습니다(`03-adapters-and-pipeline.md` §3.4).
@@ -216,6 +219,75 @@ pub fn InstallPage() -> Element {
   - SSR·SSG는 이것을 `<head>`에 씁니다. 하이드레이션하는 라우트에서는 클라이언트의 `document.title`도 이 값을 따르고, `app.title`이 덮지 않습니다. 네이티브는 아무것도 하지 않습니다.
   - `redirect_from: ["/old-path"]`(제안, 2026-12-14): 이 페이지로 301 리다이렉트할 옛 경로입니다. 여러 `Head`의 목록을 모두 씁니다. 문서 front matter의 `redirect_from`(M4)도 이 값으로 들어옵니다(`03-adapters-and-pipeline.md` §3.3).
   - 지금 (2026-12-14): 구현했습니다. `Head`와 `Icon`(`Icon::new("/favicon.svg").media_type("image/svg+xml")`, `Icon::apple_touch(..)`)은 prelude에 있고, `icons`는 `Vec<Icon>`, `json_ld`는 직렬화한 JSON 문자열입니다(`crates/serge-core/src/head.rs`). `og_title`·`og_description`을 적지 않으면 `og:title`·`og:description`은 제목과 설명을 씁니다. `Head`는 자기 영역에서 만들어지므로 시그널을 읽는 값이 바뀌면 다시 보고합니다. 브라우저에서는 마운트된 `Head` 가운데 제목을 정한 마지막 것이 `document.title`이고, 그것이 없어지면 앞의 것, 아무것도 없으면 `app.title`입니다. 그래서 레이아웃의 `Head`가 시그널 때문에 다시 만들어지면 그 순간에는 화면의 제목을 덮습니다. 2026-12-08에는 모든 페이지의 `<title>`이 패키지 이름이었고 하이드레이션 뒤 `app.title`로 덮였습니다.
+
+<a id="markdown"></a>
+
+### Markdown 문서 (제안, 2026-12-25)
+
+앱 패키지의 `content/` 폴더에 둔 Markdown 파일이 문서 페이지가 됩니다. 앱의 `build.rs`가 `serge-content`를 부르고, 라이브러리는 그 결과를 정적 데이터로 넣습니다. `serge-content`는 빌드 의존성이라 앱의 프로그램에도 wasm에도 링크되지 않습니다.
+
+```toml
+[build-dependencies]
+serge-content = "…"
+```
+
+```rust
+// build.rs
+fn main() {
+    serge_content::build();
+}
+```
+
+```rust
+use serge::content::Page;
+
+/// `content/` 아래의 모든 문서, 경로 순서.
+pub static PAGES: &[Page] = serge::content!();
+
+#[component]
+fn Doc(page: Path<String>) -> Element {
+    let path = format!("/docs/{}", page.as_str());
+    let page = PAGES.iter().find(|p| p.path == path).expect("a listed page");
+    ui! {
+        Head { title: page.title, description: page.description, redirect_from: page.redirect_from }
+        View { web::data_pagefind_body: "",
+            Heading { level: 1, "{page.title}" }
+            Prose { doc: page.body }
+        }
+    }
+}
+
+// .static_route("/docs/{page}", Doc).paths(|| PAGES.iter().map(|p| p.path))
+```
+
+- **데이터의 모양**: `Page`와 문서 모델(`Document`, `Block`, `Inline`, `Token`)은 `serge_core::content`에 있고, 모두 `&'static` 데이터를 가리키는 `Copy` 값입니다. 그래서 `ui!`의 어느 클로저에서도 복제 없이 씁니다. `serge-content`는 이 값을 만드는 Rust 식을 `OUT_DIR`에 쓰고 `serge::content!()`가 그것을 넣으므로, 읽을 때 해석하는 비용이 없고 모델과 어긋난 데이터는 컴파일되지 않습니다. 쓰지 않는 문서는 링커가 뺍니다: `static` 라우트만 읽는 문서는 wasm에 없습니다.
+- **주소**: `content/docs/install.md`는 `/docs/install`, `content/docs/index.md`는 `/docs`입니다. 폴더를 다른 주소에 두려면 `serge_content::Content::new().mount("en", "/").mount("ko", "/ko").build()`로 적습니다. 그러면 `content/en/docs/install.md`가 `/docs/install`입니다. 주소의 마디는 정적 export와 같이 ASCII 영숫자와 `-._~`입니다(`03-adapters-and-pipeline.md` §3.6).
+- **front matter**: 파일은 `+++` 줄 사이의 TOML로 시작합니다. `hyve-parser`가 읽으므로 날짜도 문자열로 적습니다. 모르는 키는 오류이고 비슷한 이름을 알려 줍니다.
+
+  | 키 | 값 |
+  |---|---|
+  | `title` | 필수. 1~60자. 페이지의 제목이고 본문에는 1단계 제목을 쓰지 않습니다. |
+  | `description` | 필수. 50~160자. |
+  | `status` | `"alpha"`, `"preview"`, `"stable"`. 문서가 다루는 것의 단계이고 앱이 배지로 보입니다. |
+  | `updated` | `"2026-12-25"` 꼴의 실제 날짜. |
+  | `translation_of` | 원문 페이지의 주소. 그 문서가 있어야 하고, 자신이나 다른 번역일 수 없습니다. |
+  | `allow_claims` | 이 문서에서 허용할 금지 문구(아래). |
+  | `redirect_from` | 이 페이지로 301할 옛 경로. `Head { redirect_from }`으로 넘깁니다. |
+
+- **본문**: 제목(2~6단계), 문단, 강조, 취소선, 링크, 이미지, 목록, 인용, 표(열 정렬 포함), 구분선, 줄바꿈, 코드를 씁니다. 모델에 담지 못하는 것은 조용히 빠지지 않고 오류가 됩니다: HTML, 각주, 할 일 목록, 1단계 제목, 건너뛴 제목 단계, 정의가 없는 참조 링크.
+- **제목의 앵커**: 제목 글자를 소문자로 바꾸고 빈칸을 `-`로, 글자·숫자·`-`·`_`가 아닌 것은 뺍니다. 한글은 그대로 둡니다. 같은 이름이 또 나오면 `-1`, `-2`를 붙입니다. `## 설치 {#install}`로 직접 정할 수 있고, 직접 정한 이름이 겹치면 오류입니다. 목차는 `page.toc`입니다(단계, 앵커, 글).
+- **링크**: 다른 문서는 파일로 가리킵니다(`[설치](install.md#linux)`). 그 문서의 주소로 바뀌고, 파일이나 앵커가 없으면 오류입니다. `/`로 시작하는 주소와 바깥 주소는 그대로 두고 export 뒤에 확인합니다(`03-adapters-and-pipeline.md` §3.6 "링크 검사"). `link_href`가 허용하지 않는 주소는 오류입니다.
+- **이미지**: `alt`가 비면 오류입니다. `.md`에서 본 상대 경로의 파일은 `web/content/` 아래로 복사되어 `web_asset!`과 같은 해시 주소와 크기를 받습니다. `/logo.png`는 `public/`의 파일이고 크기를 읽습니다. 다른 호스트의 이미지는 CSP(`img-src 'self' data:`)가 막으므로 오류입니다. `web/content/`는 만들어진 폴더이고, 그 안의 `.gitignore`가 폴더 전체를 저장소에서 뺍니다(`web/`의 숨은 파일은 번들에 실리지 않음). `serge-content`는 달라진 파일만 쓰고 더 쓰지 않는 파일은 지웁니다. 자기가 만들지 않은 `web/content/`가 있으면 건드리지 않고 오류를 냅니다.
+- **코드 블록**: 언어는 `rust`, `toml`, `sh`, `ts`, `js`, `json`, `sql`, `text`이고 흔한 별명(`rs`, `bash`, `shell`, `typescript`, `javascript`, `txt`)도 됩니다. 언어를 적지 않으면 색 없이 냅니다. 모르는 언어는 오류입니다. 토큰은 `keyword`, `string`, `comment`, `constant`, `type`, `function` 여섯이고 `<span class="serge-kw">`처럼 짧은 클래스로 나갑니다. 색은 테마 역할(`Primary`, `Success`, `Muted`, `Warning`)이고, 그 역할과 `CodeBackground`의 짝을 팔레트의 AA 검사에 더합니다.
+- **금지 문구**: `Content::new().forbid("production-ready").build()`처럼 앱이 정한 문구가 파일에 나오면(대소문자와 줄바꿈 무시) 그 줄을 가리키는 오류입니다. 문서가 그 문구를 써야 하면 `allow_claims = ["production-ready"]`로 허용합니다. serge는 문구를 정하지 않습니다. Markdown 밖의 페이지, meta, JSON-LD에 거는 정직성 검사는 아직 없습니다(`05-implementation-plan.md` §5).
+- **오류**: 한 번에 모든 파일의 문제를 `content/docs/install.md:4:9` 꼴의 위치, 그 줄, 고치는 법과 함께 보이고 빌드를 멈춥니다.
+- **개발**: `hyve dev`는 `content/`의 변경도 보고 다시 빌드하므로 문서의 오류가 바로 나옵니다. 다만 개발 서버는 `static` 라우트를 그리지 않습니다. 그런 주소는 not-found 화면입니다(2026-12-25에 `apps/serge-site`로 확인). `static_route`는 wasm 빌드에서 화면을 빼고, 개발 서버는 wasm만 만들고 페이지를 내보내지 않기 때문입니다. 문서의 모양은 `hyve build`가 쓴 폴더로 봅니다(`05-implementation-plan.md` §5).
+- **지금 코드 (2026-12-25, 공개 전)**: 위 규칙대로입니다.
+  - 컴파일러는 `crates/serge-content`(front matter는 `front.rs`, 본문은 `markdown.rs`, 하이라이팅은 `highlight.rs`)이고, 모델은 `crates/serge-core/src/content.rs`, `Prose`는 `crates/serge-core/src/widgets/content.rs`입니다.
+  - 문서 하나(`crates/serge-content/tests/site/`)를 Markdown에서 두 렌더러의 HTML까지 검사합니다. 컴파일한 식은 `crates/serge/tests/support/document.in`, HTML은 `crates/serge/tests/fixtures/prose.html`이고, SSR과 브라우저(새로 만듦, 복제, 하이드레이션)가 같은 바이트를 냅니다.
+  - `Prose`의 자식은 데이터라, `Prose`는 다른 위젯과 달리 소스의 자리마다 템플릿을 두지 않습니다. 같은 자리에 다른 문서가 오면 템플릿이 맞지 않기 때문입니다.
+  - 문단 밖의 HTML 주석(`<!-- -->`)은 오류가 아니고 페이지에 나가지 않습니다.
+  - 앱의 예는 `apps/serge-site`의 `build.rs`, `content/`, `src/lib.rs`의 `Guide`입니다.
 
 ### 확정 문법 기준 예시 (컴포넌트 조립 · `ui!` · 인라인 서버 함수 · Shm Ring Buffer · Live Activity)
 

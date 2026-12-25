@@ -163,6 +163,13 @@ impl PropValue<String> for crate::WebAsset {
     }
 }
 
+/// `redirect_from: page.redirect_from`: a list of a compiled document.
+impl PropValue<Vec<String>> for &[&str] {
+    fn into_value(self) -> Vec<String> {
+        self.iter().map(|s| (*s).to_owned()).collect()
+    }
+}
+
 /// A builder that records where it was written (built-in widgets; a
 /// component's builder ignores it — its own `ui!` has its own places).
 pub trait Sited: Sized {

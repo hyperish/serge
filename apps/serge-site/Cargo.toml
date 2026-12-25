@@ -1,6 +1,6 @@
 [package]
 name = "serge-site"
-description = "A multi-page site built with serge, exported for a plain static host: the fixture of the static site plan (docs/05-implementation-plan.md §5, M1)"
+description = "A multi-page site built with serge, exported for a plain static host: the fixture of the static site plan (docs/05-implementation-plan.md §5)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,12 +20,17 @@ hyve.workspace = true
 serge = { path = "../../crates/serge", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
 wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+
+[build-dependencies]
+serge-content.workspace = true
 
 [package.metadata.serge]
 web = true
 desktop = false
-site = { origin = "https://site.serge.example" }
+site = { origin = "https://site.serge.example", link_hosts = ["example.com", "toml.io"], search = true }
 
 [lints]
 workspace = true

@@ -202,12 +202,12 @@ impl Workspace {
     }
 
     /// Source directories to watch: every member's `src`, plus the app's
-    /// `web/` assets.
+    /// `web/` assets and `content/` pages.
     pub fn watch_dirs(&self) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = self
             .packages
             .iter()
-            .flat_map(|p| [p.dir.join("src"), p.dir.join("web")])
+            .flat_map(|p| ["src", "web", "content"].map(|d| p.dir.join(d)))
             .filter(|d| d.is_dir())
             .collect();
         dirs.sort();

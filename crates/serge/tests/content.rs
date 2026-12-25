@@ -14,6 +14,9 @@ use serge_native_cpu::CpuRenderer;
 #[path = "support/content.rs"]
 mod content;
 
+#[path = "support/document.rs"]
+mod document;
+
 fn page() -> Headless {
     Headless::new(480.0, 1200.0, || ui! { content::Content {} })
 }
@@ -287,4 +290,28 @@ fn the_page_is_drawn_in_both_themes() {
             std::fs::write(file, out).unwrap();
         }
     }
+}
+
+/// `Prose` is for the web in this version: a window shows where the page
+/// would be and what it is called, and says so once.
+#[test]
+fn a_document_is_a_named_place_in_a_window() {
+    let h = Headless::new(480.0, 600.0, || {
+        ui! {
+            View {
+                document::Guide {}
+                Text { "After" }
+            }
+        }
+    });
+    let title = document::guide().title;
+    assert!(h.shows(title), "{:?}", h.texts());
+    assert!(!h.shows("Open it"), "{:?}", h.texts());
+    let (place, after) = (h.rect_of(title).unwrap(), h.rect_of("After").unwrap());
+    assert!(after.y >= place.bottom() - 0.5, "{place:?} {after:?}");
+    let t = tree(&h);
+    assert_eq!(labels(&t, Access::Document), [title]);
+    let warnings = serge_core::warnings();
+    let said = warnings.iter().filter(|w| w.contains("`Prose`")).count();
+    assert_eq!(said, 1, "{warnings:#?}");
 }

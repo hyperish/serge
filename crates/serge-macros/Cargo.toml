@@ -17,11 +17,7 @@ proc-macro2.workspace = true
 quote.workspace = true
 syn.workspace = true
 # `web_asset!`: a file's hash and an image's size.
-sha2.workspace = true
-imagesize.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
+serge-asset.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,56 @@
+%YAML 1.2
+---
+# TOML 1.0 for the code blocks of serge documents. Written for serge (MIT),
+# not derived from another grammar.
+name: TOML
+file_extensions: [toml]
+scope: source.toml
+contexts:
+  main:
+    - include: comment
+    - match: '^\s*(\[\[?)([^\]\n]*)(\]\]?)'
+      captures:
+        2: entity.name.section.toml
+    - match: '(?=[A-Za-z0-9_"''.-][^=\n]*=)'
+      push: key
+    - include: value
+  comment:
+    - match: '#.*$'
+      scope: comment.line.toml
+  # A key keeps the text's own color; its value starts after `=`.
+  key:
+    - match: '='
+      pop: true
+    - match: '$'
+      pop: true
+    - match: '"(?:[^"\\]|\\.)*"'
+    - match: "'[^']*'"
+  value:
+    - match: '"""'
+      push:
+        - meta_scope: string.quoted.triple.toml
+        - match: '\\.'
+        - match: '"""'
+          pop: true
+    - match: "'''"
+      push:
+        - meta_scope: string.quoted.triple.toml
+        - match: "'''"
+          pop: true
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.toml
+        - match: '\\.'
+        - match: '"|$'
+          pop: true
+    - match: "'"
+      push:
+        - meta_scope: string.quoted.single.toml
+        - match: "'|$"
+          pop: true
+    - match: '\b(?:true|false)\b'
+      scope: constant.language.toml
+    - match: '\b\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?\b'
+      scope: constant.numeric.date.toml
+    - match: '[+-]?\b(?:0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d+)?|inf|nan)\b'
+      scope: constant.numeric.toml

@@ -8,6 +8,7 @@ use std::rc::Rc;
 use hyve::Scope;
 use serge_style::{Style, StyleProp};
 
+use crate::content::Token;
 use crate::form::{Form, WebAsset};
 use crate::paint::{PaintCtx, Rect};
 
@@ -161,6 +162,17 @@ pub enum Kind {
     /// A link past the navigation, seen only while it has the keyboard
     /// focus. Native windows leave it out.
     SkipLink,
+    /// A document compiled from Markdown. Native windows draw a box with its
+    /// title.
+    Prose,
+    /// A quotation in a document.
+    Quote,
+    /// A line between two parts of a document.
+    Rule,
+    /// Words of a document that no longer hold.
+    Strike,
+    /// A line break in a document's paragraph.
+    Break,
 }
 
 impl Kind {
@@ -221,7 +233,12 @@ impl Kind {
             | Kind::Span
             | Kind::Table
             | Kind::TableHead
-            | Kind::TableBody => &[],
+            | Kind::TableBody
+            | Kind::Strike
+            | Kind::Rule
+            | Kind::Break => &[],
+            Kind::Prose => &[P::Gap(Rem(1.0))],
+            Kind::Quote => &[P::PaddingX(Rem(1.0)), P::Gap(Rem(0.75))],
             Kind::Paragraph | Kind::ListItem => &[P::LineHeight(1.6)],
             Kind::Strong => &[P::FontWeight(700)],
             Kind::Code => &[
@@ -265,7 +282,7 @@ impl Kind {
     pub const fn is_inline(self) -> bool {
         matches!(
             self,
-            Kind::Strong | Kind::Em | Kind::Code | Kind::Span | Kind::Link
+            Kind::Strong | Kind::Em | Kind::Code | Kind::Span | Kind::Link | Kind::Strike
         )
     }
 
@@ -403,6 +420,8 @@ pub enum Attr {
     Open,
     /// A code block's language.
     Language,
+    /// A code block's highlighted code, in place of its text.
+    Tokens,
 }
 
 /// An attribute value.
@@ -416,6 +435,8 @@ pub enum AttrValue {
     Bool(bool),
     /// A file the web build serves.
     Asset(WebAsset),
+    /// Highlighted code.
+    Tokens(&'static [(Token, &'static str)]),
 }
 
 impl AttrValue {

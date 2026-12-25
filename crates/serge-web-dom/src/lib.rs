@@ -31,6 +31,7 @@ use std::rc::Rc;
 
 use hyve::Scope;
 use hyve::state::{Signal, effect, on_cleanup, untrack};
+use serge_core::content::highlighted_html;
 use serge_core::css::{STYLESHEET_ID, stylesheet};
 use serge_core::paint::track_frame_sources;
 use serge_core::shape::{
@@ -1202,11 +1203,22 @@ fn remove_texts(node: &web_sys::Node) {
 fn set_attr(el: &web_sys::Element, parts: &Parts, a: Attr, v: &AttrValue) {
     let input = parts.input.as_ref();
     match a {
-        Attr::Text => parts
-            .text
-            .as_ref()
-            .unwrap_or(el)
-            .set_text_content(Some(v.as_str())),
+        // Server rendering leaves out the text of a shape without a part
+        // for it (a document's title).
+        Attr::Text => {
+            if let Some(text) = &parts.text {
+                text.set_text_content(Some(v.as_str()));
+            }
+        }
+        Attr::Tokens => {
+            if let (AttrValue::Tokens(tokens), Some(code)) = (v, &parts.text) {
+                let html = highlighted_html(tokens);
+                // The server's code stays as it is.
+                if code.inner_html() != html {
+                    code.set_inner_html(&html);
+                }
+            }
+        }
         // Live state is the property; the attribute is written too, so the
         // element serializes as server rendering wrote it.
         Attr::Checked => {

@@ -229,7 +229,7 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 | `csr` | 앱 셸을 보내고, 클라이언트에서만 그립니다. | `csr` |
 
 - 번들 계약(§3의 v1)은 바꾸지 않습니다. `static`과 `hydrate`는 페이지 HTML에 모듈 스크립트가 있는지만 다르므로, 매니페스트는 둘을 구분하지 않고 orbic은 지금처럼 파일을 그대로 서빙합니다.
-- `static` 라우트의 컴포넌트와 내용은 wasm에 들어가지 않습니다. 같은 앱 크레이트를 `wasm32`로도 빌드하므로, `static` 라우트는 wasm 빌드의 라우터에 등록하지 않아 그 컴포넌트가 링크되지 않게 합니다. 선언 메서드가 wasm 빌드에서 컴포넌트를 버리는 방법이고(`01-dx-and-dsl.md` "전달 방식과 경로 나열"), CI는 `static` 페이지만 그리는 문구가 `app_bg.wasm`에 없는지 봅니다(아래 "지금 코드"). wasm 크기 예산은 아직 없습니다. 클라이언트 라우터는 `static` 라우트를 그리지 않으므로, 그 경로로 가는 링크는 브라우저 이동입니다([링크 활성화](#link-activation)). 그래서 `static` 페이지를 더해도 wasm 바이트는 같습니다. `static` 페이지 사이를 오가는 것도 모두 브라우저 이동이라, 런타임의 스크롤·제목·포커스 처리가 필요 없습니다.
+- `static` 라우트의 컴포넌트와 내용은 wasm에 들어가지 않습니다. 같은 앱 크레이트를 `wasm32`로도 빌드하므로, `static` 라우트는 wasm 빌드의 라우터에 등록하지 않아 그 컴포넌트가 링크되지 않게 합니다. 선언 메서드가 wasm 빌드에서 컴포넌트를 버리는 방법이고(`01-dx-and-dsl.md` "전달 방식과 경로 나열"), CI는 `static` 페이지만 그리는 문구가 `app_bg.wasm`에 없는지 봅니다(아래 "지금 코드"). wasm 크기 예산은 §3.6에 있습니다. 클라이언트 라우터는 `static` 라우트를 그리지 않으므로, 그 경로로 가는 링크는 브라우저 이동입니다([링크 활성화](#link-activation)). 그래서 `static` 페이지를 더해도 wasm 바이트는 같습니다. `static` 페이지 사이를 오가는 것도 모두 브라우저 이동이라, 런타임의 스크롤·제목·포커스 처리가 필요 없습니다.
 - 사이트에서는 홈, 제품, 문서, 벤치마크, 404를 `static`으로, `/search`만 `hydrate`로 둡니다.
 
 **경로 나열.** `static`·`hydrate` 라우트의 구체 경로는 앱 코드가 나열합니다.
@@ -380,6 +380,23 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
   - Cloudflare zone이 HTML을 고치는 기능(Rocket Loader, 이메일 난독화, 자동 분석 비컨)은 꺼 둡니다. 켜 두면 이 CSP에 없는 스크립트가 들어갑니다.
 - **pages.dev noindex**: `*.pages.dev` 호스트에는 `X-Robots-Tag: noindex`를 붙여 검색에 잡히지 않게 합니다. 이 호스트에는 미리보기 배포(`<hash>.<project>.pages.dev`, 브랜치 별칭)뿐 아니라 프로덕션 배포의 `<project>.pages.dev`도 있습니다. Pages 문서가 noindex를 기본으로 붙인다고 적는 것은 미리보기 배포뿐이므로, `_headers`에 Pages 문서의 절대 URL 규칙 둘(`https://:project.pages.dev/*`, `https://:version.:project.pages.dev/*`)을 두고 각각 `X-Robots-Tag: noindex`를 붙입니다(2026-12-08, [Pages `_headers` 문서](https://developers.cloudflare.com/pages/configuration/headers/)). M1 fixture에서는 `<project>.pages.dev`와 미리보기 호스트의 응답 헤더를 기록하고, apex에 noindex가 붙지 않는지는 M5에서 DNS를 연결한 뒤 확인합니다.
 
+**링크 검사 (제안, 2026-12-25).** 폴더를 쓰기 전에 모든 HTML 파일(`404.html` 포함)의 `href`와 `src`를 봅니다. 하나라도 어긋나면 파일과 주소를 모두 알리고 export가 실패합니다.
+- 사이트 안의 주소(`/docs`, `../x`, `site.origin`으로 시작하는 절대 URL)는 폴더의 파일로 풀려야 합니다. 정적 호스트처럼 `/docs`는 `docs.html`이나 `docs/index.html`입니다. `sitemap.xml` 같은 만들어진 파일도 됩니다.
+- `_redirects`의 옛 경로를 가리키면 실패하고 새 주소를 알려 줍니다. 사이트가 자기 옛 주소를 쓸 이유가 없습니다.
+- `#앵커`는 그 페이지에 같은 `id`의 요소가 있어야 합니다.
+- 바깥 주소의 `href`는 `site = { origin = "..", link_hosts = ["github.com", "docs.rs"] }`에 적은 호스트만 됩니다. `link_hosts`를 적지 않으면 바깥 링크는 보지 않습니다. 하위 도메인은 따로 적습니다. 그 주소가 살아 있는지는 확인하지 않습니다(네트워크가 필요한 일이라 빌드에 넣지 않음).
+- 바깥 주소의 `src`는 `link_hosts`와 상관없이 실패합니다. CSP가 막는 것을 배포 전에 알기 위해서입니다. `data:`는 됩니다. 파일을 불러오는 `<link>`(`stylesheet`, `icon`, `preload` 등)의 `href`도 `src`로 봅니다.
+- `mailto:`, `tel:`은 그대로 둡니다. 그 밖의 스킴은 실패합니다. `<script>`와 `<style>`의 내용은 보지 않습니다. 브라우저가 그리는 `csr` 화면의 링크는 HTML에 없으므로 보지 못합니다.
+
+**검색 (제안, 2026-12-25).** `site = { origin = "..", search = true }`이면 새 폴더에 Pagefind 1.6.0을 실행해 `/pagefind/`에 색인을 둔 뒤 폴더를 바꿔 넣습니다. 색인이 실패하면 이전 폴더가 남습니다.
+- 색인하는 것은 `web::data_pagefind_body: ""`를 단 위젯의 내용뿐입니다. 표시한 페이지가 하나도 없으면 실패합니다. 표시는 문서에만 두고 레이아웃에는 두지 않습니다. 그래야 내비게이션, `/search`, 404가 결과에 나오지 않습니다.
+- Pagefind는 `PATH`, `HYVE_TOOLS/pagefind-1.6.0/bin` 순으로 찾고, 버전이 정확히 같아야 합니다. `HYVE_TOOLS_INSTALL=1`이면 `wasm-bindgen`처럼 설치합니다. 없으면 `cargo install pagefind --version =1.6.0 --locked`를 알려 주고 실패합니다. 검색을 켠 사이트를 색인 없이 내면 `/search`가 조용히 깨지기 때문입니다.
+- 라우트와 `public/`의 파일은 `/pagefind` 아래에 둘 수 없습니다.
+- 검색 화면은 `hydrate` 라우트이고 `import("/pagefind/pagefind.js")`로 색인을 부릅니다. 색인은 검색할 때 받으므로 문서 페이지의 무게는 그대로입니다. 개발 서버에는 색인이 없습니다. 검색 화면은 그 사실을 보입니다.
+- JavaScript가 없으면 검색 화면은 입력을 감추고 사이트맵 링크를 보입니다(`serge-no-script`, `01-dx-and-dsl.md` §1).
+
+**wasm 크기 예산 (제안, 2026-12-25).** 사이트의 wasm은 `hydrate` 라우트에서만 받고, 문서를 더해도 바이트가 같습니다. 예산은 release `app_bg.wasm`을 brotli(품질 11)로 압축한 크기에 두고, `apps/serge-site`를 CI에서 재어 넘으면 실패합니다. 값은 **130,000바이트**입니다. 2026-12-25에 `apps/serge-site`(검색 화면 하나)를 재니 원본 568,960바이트, brotli 11로 약 114,000바이트였고, 그 14% 위로 잡았습니다.
+
 **URL과 호스트 동작.**
 - serge 패턴은 끝 슬래시를 금지하므로(`crates/serge-web-ssr/src/manifest.rs:198`), 기본은 끝 슬래시 없는 canonical과 `<path>.html`입니다. 라우터는 빈 마디를 버리므로 `/docs`와 `/docs/`가 같은 라우트에 맞습니다(`crates/serge-router/src/lib.rs:407`).
 - `/docs`와 `/docs/{section}/{page}`처럼 `docs.html`과 `docs/` 폴더가 함께 생길 때 Pages가 어떻게 답하는지는 확인한 적이 없습니다.
@@ -408,6 +425,13 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
 - 시험: `static_site.rs`의 단위 시험, `apps/serge-cli/tests/site.rs`의 `the_build_writes_a_static_site_folder`, 그리고 CI의 `apps/serge-site/tests/static_site.py`. 마지막 것은 폴더를 Pages 문서대로 답하는 로컬 서버(`_redirects`, `_headers`의 순서와 `!`, `/x.html`·`/x/index.html`의 리다이렉트, `404.html`)로 띄우고 Chrome에서 봅니다. `static` 페이지에 모듈 스크립트가 없고 그 사이의 링크가 문서 이동인지, `hydrate` 페이지가 하이드레이션 전의 노드·`#serge-root` 텍스트·`<title>`을 그대로 둔 채 입력에 답하는지, 404, 그리고 CSP 위반을 포함한 콘솔 오류가 없는지입니다. 실제 Pages의 답은 #5 fixture가 확인합니다.
 - 41dea66에는 이 어댑터가 없었습니다. SSG 페이지는 `pages/<buildId>/<n>.html`로만 나오고 URL 대응은 `serge-bundle.json`에만 있어, 여러 페이지 사이트를 orbic `SergeHost` 없이 서빙할 수 없었습니다.
 - §3 마운트의 "에셋이 사라지면 한 번 다시 로드"는 클라이언트에 아직 없습니다. 셸의 부트스트랩(`crates/serge-web-dev/src/bundle.rs:39-42`)에 실패 처리가 없고, `serge-web-dom`에도 그런 코드가 없습니다.
+
+**링크 검사·검색·예산의 지금 코드 (2026-12-25, 공개 전).** 위 규칙대로입니다. 링크 검사는 `crates/serge-web-dev/src/links.rs`, 색인은 `static_site.rs`의 `index`, Pagefind를 찾는 일은 `tools.rs`의 `Tools::pagefind`입니다.
+- 검색 화면은 앱의 코드입니다(`apps/serge-site/src/search.rs`). `inline_js`의 짧은 스크립트가 색인을 부르고, 결과의 발췌는 HTML로 넣지 않고 글로 읽어 위젯으로 그립니다. 위 CSP에서 Pagefind의 워커와 wasm이 돕니다(Chrome 159에서 확인).
+- 문서가 세 쪽인 이 사이트에서 첫 검색이 받는 것은 압축 전 153,306바이트입니다(`pagefind.js` 47KB, 워커 43KB, 영어 wasm 60KB, 나머지가 색인과 발췌). 글자를 치기 전에는 아무것도 받지 않습니다.
+- Pagefind 1.6.0은 이웃한 `<th>`의 글을 붙여 읽어, 표의 제목 줄이 발췌에 `KeyNeededWhat it says`처럼 나옵니다. 본문 칸은 떼어 읽습니다.
+- **문서를 더해도 wasm이 같은지**: 같은 소스에 문서 한 쪽을 더해 견주었습니다. 빌드 ID가 없는 빌드에서 `wasm-bindgen`이 낸 `app_bg.wasm`은 바이트까지 같습니다. 프로덕션 번들의 wasm은 빌드마다 새로 만드는 빌드 ID(16바이트)를 담으므로 소스가 같아도 빌드마다 다릅니다. 그래서 문서만 고친 배포도 `/search`의 wasm URL을 바꿉니다.
+- 시험: `links.rs`의 단위 시험, `apps/serge-cli/tests/site.rs`(색인한 쪽의 수, 표시, 문서의 글이 wasm에 없음), CI의 `static_site.py`(입력, 결과, 없는 낱말, 결과 링크, CSP 위반), `static_theme.py`(JS를 끈 `/search`), `wasm_budget.py`. CI의 두 작업이 `cargo install pagefind --version 1.6.0 --locked`를 합니다.
 
 <a id="webview-v1"></a>
 

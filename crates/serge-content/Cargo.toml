@@ -1,0 +1,22 @@
+[package]
+name = "serge-content"
+description = "Compiles a serge app's Markdown pages into typed static data at build time"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+hyve-diagnostics.workspace = true
+hyve-parser.workspace = true
+pulldown-cmark.workspace = true
+serge-asset.workspace = true
+syntect.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

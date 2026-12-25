@@ -368,7 +368,26 @@ pub use serge_style::{
 
 /// `serge.css` of an app with `palette`: theme variables and widget styles
 /// for its pages (`docs/03-adapters-and-pipeline.md` §1.1).
+pub use serge_core::content;
 pub use serge_core::css::stylesheet;
+
+/// The pages `serge-content` compiled from the app's `content/` folder
+/// (`docs/01-dx-and-dsl.md` §1 "Markdown 문서"), in the order of their
+/// addresses:
+///
+/// ```ignore
+/// // build.rs: fn main() { serge_content::build(); }
+/// pub static PAGES: &[serge::content::Page] = serge::content!();
+/// ```
+#[macro_export]
+macro_rules! content {
+    () => {
+        ::core::include!(::core::concat!(
+            ::core::env!("OUT_DIR"),
+            "/serge_content.rs"
+        ))
+    };
+}
 
 /// Testing without a window: the native runtime with simulated input
 /// (`Headless`).
@@ -411,7 +430,7 @@ pub mod prelude {
     // constant patterns in every file that imports the prelude.
     pub use crate::widgets::{
         Button, Canvas, Card, Checkbox, Code, CodeBlock, Disclosure, Em, Heading, Image, Input,
-        Link, List, ListItem, Paragraph, ProgressBar, SkipLink, Slider, Span, Stack, Strong,
+        Link, List, ListItem, Paragraph, ProgressBar, Prose, SkipLink, Slider, Span, Stack, Strong,
         Styled, Table, TableBody, TableCell, TableHead, TableRow, Text, View, h_stack, v_stack,
     };
     pub use crate::{

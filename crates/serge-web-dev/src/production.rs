@@ -604,6 +604,11 @@ pub fn build_production(
     package: &Package,
     opts: &BuildOptions,
 ) -> Result<Bundle, Error> {
+    // Before the long part: a missing program is known now.
+    let searched = crate::site::site(package)?.is_some_and(|s| s.search);
+    let pagefind = searched
+        .then(|| crate::tools::Tools::from_env().pagefind())
+        .transpose()?;
     let dir = opts
         .out_dir
         .clone()
@@ -769,7 +774,10 @@ pub fn build_production(
                 not_found: &not_found,
                 public: &public,
             })?;
-            crate::static_site::write(&out, &files)?;
+            crate::static_site::write(&out, &files, |dir| match &pagefind {
+                Some(program) => crate::static_site::index(program, dir),
+                None => Ok(()),
+            })?;
             Some(out)
         }
         (Some(_), None) => {

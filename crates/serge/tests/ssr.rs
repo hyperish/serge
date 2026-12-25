@@ -15,8 +15,12 @@ mod parity;
 #[path = "support/content.rs"]
 mod content;
 
+#[path = "support/document.rs"]
+mod document;
+
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/parity.html");
 const CONTENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/content.html");
+const PROSE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/prose.html");
 
 #[test]
 fn server_html_is_theme_independent_and_matches_the_fixture() {
@@ -66,6 +70,38 @@ fn content_widgets_are_semantic_html() {
         std::fs::write(CONTENT, &html).unwrap();
     }
     let fixture = std::fs::read_to_string(CONTENT).expect("fixture (run with SERGE_BLESS=1)");
+    assert_eq!(
+        html, fixture,
+        "server HTML changed; rerun with SERGE_BLESS=1 if intended"
+    );
+}
+
+/// A page from Markdown: the same elements as widgets written by hand, and
+/// highlighted code. `tests/web.rs` checks the DOM against the same bytes.
+#[test]
+fn a_document_is_semantic_html() {
+    let html = serge::ssr::render_element(&Scope::root(), || ui! { document::Guide {} });
+    if std::env::var_os("SERGE_BLESS").is_some() {
+        std::fs::write(PROSE, &html).unwrap();
+    }
+    for part in [
+        "&amp; read",
+        r#"id="flags""#,
+        r##"href="#flags""##,
+        "<del",
+        "<blockquote",
+        "<hr",
+        r#"class="language-rust""#,
+        "serge-com",
+        "println!",
+    ] {
+        assert!(html.contains(part), "missing {part} in {html}");
+    }
+    assert!(
+        !html.contains("<hi>") && !html.contains("author only"),
+        "{html}"
+    );
+    let fixture = std::fs::read_to_string(PROSE).expect("fixture (run with SERGE_BLESS=1)");
     assert_eq!(
         html, fixture,
         "server HTML changed; rerun with SERGE_BLESS=1 if intended"

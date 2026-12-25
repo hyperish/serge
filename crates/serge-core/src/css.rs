@@ -48,10 +48,10 @@ pre { overflow-x: auto; }
 /// containers, inline widgets that take the sentence's own font and color,
 /// a table's parts. After the kinds' rules, so it wins over the shared one.
 const CONTENT: &str = r#".serge-heading, .serge-paragraph, .serge-code-block, .serge-table, .serge-mixed { display: block; }
-.serge-strong, .serge-em, .serge-code, .serge-span { margin: 0; border: 0 solid; }
+.serge-strong, .serge-em, .serge-code, .serge-span, .serge-strike { margin: 0; border: 0 solid; }
 .serge-em { font-style: italic; }
 .serge-code { font-family: var(--serge-font-mono); font-size: 0.9em; padding-top: 0.1em; padding-bottom: 0.1em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-:is(.serge-paragraph, .serge-heading, .serge-list-item, .serge-table-cell, .serge-strong, .serge-em, .serge-code, .serge-span) > .serge-link { display: inline; font-size: inherit; font-weight: inherit; line-height: inherit; text-decoration: underline; }
+:is(.serge-paragraph, .serge-heading, .serge-list-item, .serge-table-cell, .serge-strong, .serge-em, .serge-code, .serge-span, .serge-strike) > .serge-link { display: inline; font-size: inherit; font-weight: inherit; line-height: inherit; text-decoration: underline; }
 .serge-code-block > code { white-space: pre; overflow-wrap: normal; }
 .serge-list { padding-left: 1.5rem; }
 .serge-list-item { display: list-item; }
@@ -66,8 +66,28 @@ const CONTENT: &str = r#".serge-heading, .serge-paragraph, .serge-code-block, .s
 .serge-disclosure { display: block; }
 .serge-disclosure > summary { cursor: pointer; font-weight: 600; }
 .serge-disclosure > summary ~ * { margin-top: 0.5rem; }
+.serge-prose > h2 { margin-top: 1rem; }
+.serge-prose > :first-child { margin-top: 0; }
+.serge-quote { border-left: 3px solid var(--serge-border); }
+.serge-rule { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--serge-border); }
+.serge-break { display: inline; }
+.serge-end { text-align: end; }
+.serge-center { text-align: center; }
+.serge-list-item > .serge-paragraph + *, .serge-list-item > .serge-code-block, .serge-list-item > .serge-table, .serge-list-item > .serge-quote { margin-top: 0.5rem; }
+.serge-kw { color: var(--serge-primary); }
+.serge-str { color: var(--serge-success); }
+.serge-com { color: var(--serge-muted); font-style: italic; }
+.serge-num, .serge-ty { color: var(--serge-warning); }
+.serge-fn { font-weight: 600; }
 .serge-skip-link { position: absolute; top: 0.5rem; left: 0.5rem; z-index: 1000; text-decoration: none; }
 .serge-skip-link:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+"#;
+
+/// What only some browsers show: `web::class: "serge-no-script"` where
+/// scripts are off, `"serge-script-only"` where they run. A browser that
+/// does not know the media feature shows both.
+const SCRIPTING: &str = r#"@media (scripting: enabled) { .serge-no-script { display: none; } }
+@media (scripting: none) { .serge-script-only { display: none; } }
 "#;
 
 const INTERACTION: &str = r#".serge-text, .serge-button, .serge-link, .serge-checkbox span, .serge-heading, .serge-paragraph, .serge-list-item, .serge-disclosure > summary { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -139,7 +159,11 @@ pub fn stylesheet(palette: &Palette) -> String {
     // own size.
     let classes: Vec<_> = Kind::ALL
         .iter()
-        .filter(|k| **k == Kind::Link || !(k.is_inline() || **k == Kind::Image))
+        .filter(|k| match k {
+            Kind::Link => true,
+            Kind::Image | Kind::Rule | Kind::Break => false,
+            _ => !k.is_inline(),
+        })
         .map(|k| format!(".{}", k.shape().class))
         .collect();
     css.push_str(&format!(
@@ -180,6 +204,7 @@ pub fn stylesheet(palette: &Palette) -> String {
     }
     css.push_str(CONTENT);
     css.push_str(INTERACTION);
+    css.push_str(SCRIPTING);
     css
 }
 
