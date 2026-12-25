@@ -56,7 +56,7 @@ PROBE = r"""(() => {
     sheetMedia: sheet >= 0 ? head[sheet].media : null,
     background: css(document.body, 'background-color'),
     text: css(document.body, 'color'),
-    widgetText: css(document.querySelector('.serge-text'), 'color'),
+    widgetText: css(document.querySelector('.serge-text:not([style])'), 'color'),
     card: css(document.querySelector('.serge-card'), 'background-color'),
     scrollWidth: doc.scrollWidth,
     clientWidth: doc.clientWidth,
@@ -67,9 +67,15 @@ PROBE = r"""(() => {
     broken: [...(root ? root.querySelectorAll('.serge-text, .serge-link, .serge-button, .serge-heading, .serge-code, .serge-table-cell') : [])]
       .filter(e => /^\S{1,16}$/.test(e.textContent))
       .filter(e => {
+        // Of each text by itself: an element inside has a box of its own,
+        // whose padding would look like another line.
+        const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
-        range.selectNodeContents(e);
-        return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size > 1;
+        while (texts.nextNode()) {
+          range.selectNodeContents(texts.currentNode);
+          if (new Set([...range.getClientRects()].map(r => Math.round(r.top))).size > 1) return true;
+        }
+        return false;
       })
       .map(e => e.textContent),
   };
@@ -300,6 +306,19 @@ def serve(handler):
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
 
+def check_search_without_js(chrome, base):
+    """The search page works in the browser only: without JS it says so and
+    leads to the sitemap instead of showing a box that does nothing."""
+    shown = """[...document.querySelectorAll('input, .serge-no-script')].map(e => e.checkVisibility())"""
+    for js, want in ((False, [True, False]), (True, [False, True])):
+        target, session = open_page(chrome, base + "/search", "light", js)
+        seen = evaluate(chrome, session, shown)
+        assert seen == want, f"/search with js={js}: [no-script message, input] visible is {seen}"
+        link = evaluate(chrome, session, "document.querySelector('.serge-no-script a').getAttribute('href')")
+        assert link == "/sitemap.xml", link
+        chrome.send("Target.closeTarget", {"targetId": target})
+
+
 def check_site(chrome, site, shots):
     """Every page of the static export, served as a Pages-like host serves it
     (`/docs` is `docs.html`). Its static pages load no wasm."""
@@ -317,6 +336,7 @@ def check_site(chrome, site, shots):
             for theme in THEMES:
                 check(chrome, base, path, theme, js=False, shots=shots, delivery=delivery, prefix="site")
         assert any(kind(f.read_text()) == "static" for f in files), "the site has no static page"
+        check_search_without_js(chrome, base)
         for path in hydrated:
             for theme in THEMES:
                 check(chrome, base, path, theme, js=True, shots=shots, nav=False, prefix="site")
@@ -357,7 +377,7 @@ def main():
             chrome.close()
         print(f"{len(pages)} playground pages and {site_pages} pages of the static site export follow the OS"
               " theme without JS and do not scroll sideways at 375px; hydrated pages keep their colours"
-              " from the first frame.")
+              " from the first frame, and /search says without JS that it needs it.")
 
 
 if __name__ == "__main__":

@@ -5721,8 +5721,11 @@ name = "serge-site"
 version = "0.1.5"
 dependencies = [
  "hyve",
+ "js-sys",
  "serge",
+ "serge-content",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

@@ -1,16 +1,29 @@
-//! A small site built with serge: static pages, a document section whose
-//! paths the app lists, one hydrated page, a not-found page, a head per
-//! page over the layout's defaults, and fixed-address files in `public/`. The tests of the web build and the
-//! static export build it (`apps/serge-cli/tests/site.rs`).
+//! A small site built with serge: static pages, a document section from
+//! Markdown files (`content/`) and one page written in `ui!`, one hydrated
+//! page that searches them, a not-found page, a head per page over the
+//! layout's defaults, and fixed-address files in `public/`. The tests of the
+//! web build and the static export build it
+//! (`apps/serge-cli/tests/site.rs`).
 
 use hyve::prelude::*;
+use serge::content::{Page as Document, Status};
 use serge::prelude::*;
 
-/// The documents under `/docs/{page}`: the paths the build renders.
-pub const DOCS: [(&str, &str); 2] = [("install", "Install"), ("routing", "Routing")];
+mod search;
+pub use search::Search;
 
-/// Text that only a `static` page shows: the wasm build must not carry it.
-pub const STATIC_ONLY: &str = "Only in the static install guide";
+/// The pages of `content/`, compiled by `build.rs`.
+pub static PAGES: &[Document] = serge::content!();
+
+/// The document written in `ui!`: its address and title.
+const ROUTING: (&str, &str) = ("/docs/routing", "Routing");
+
+/// The documents under `/docs`: the addresses the build renders, and their
+/// titles.
+fn documents() -> Vec<(&'static str, &'static str)> {
+    let pages = PAGES.iter().map(|p| (p.path, p.title));
+    pages.chain([ROUTING]).collect()
+}
 
 /// The site's structured data, on the home page.
 pub const JSON_LD: &str = r#"{"@context":"https://schema.org","@type":"WebSite","name":"Serge site","url":"https://site.serge.example/"}"#;
@@ -39,8 +52,8 @@ pub fn Docs() -> Element {
         Head { title: "Docs · Serge site", description: "How to build with serge." }
         Heading { level: 1, "Docs" }
         List {
-            for doc in DOCS { key: doc.0,
-                ListItem { Link { to: format!("/docs/{}", doc.0), "{doc.1}" } }
+            for doc in documents() { key: doc.0,
+                ListItem { Link { to: doc.0, "{doc.1}" } }
             }
         }
     }
@@ -49,39 +62,43 @@ pub fn Docs() -> Element {
 /// One document.
 #[component]
 pub fn Doc(page: Path<String>) -> Element {
-    let install = page.as_str() == "install";
-    let title = DOCS
-        .iter()
-        .find(|(slug, _)| *slug == page.as_str())
-        .map_or("Unknown", |(_, title)| *title);
-    // The install guide was at `/install` before.
-    let moved: Vec<String> = if install {
-        vec!["/install".into()]
-    } else {
-        Vec::new()
-    };
-    ui! {
-        Head { title: format!("{title} · Serge site"), redirect_from: moved.clone() }
-        Heading { level: 1, "{title}" }
-        if install { InstallGuide {} } else { RoutingGuide {} }
+    let path = format!("/docs/{}", page.as_str());
+    match PAGES.iter().find(|p| p.path == path) {
+        Some(page) => ui! { Guide { page: page } },
+        None => ui! { RoutingGuide {} },
     }
 }
 
+/// A page of `content/`. What `data-pagefind-body` marks is what the search
+/// index has: the title and the text, not the list of its parts.
 #[component]
-fn InstallGuide() -> Element {
+fn Guide(page: &'static Document) -> Element {
+    let status = match page.status {
+        Some(Status::Alpha) => "Alpha: it changes without notice.",
+        Some(Status::Preview) => "Preview: usable, and still changing.",
+        Some(Status::Stable) => "Stable",
+        None => "",
+    };
     ui! {
-        Paragraph { variant: TextVariant::Lead, "{STATIC_ONLY}" }
-        List { ordered: true,
-            ListItem { "Install the command."
-                CodeBlock { lang: "sh", "cargo install hyve" }
-            }
-            ListItem { "Make a project and open it."
-                CodeBlock { lang: "sh", "hyve new shop\ncd shop\nhyve dev" }
-            }
+        Head {
+            title: format!("{} · Serge site", page.title), description: page.description,
+            redirect_from: page.redirect_from,
         }
-        Disclosure { summary: "On Linux",
-            Paragraph { "A window needs " Code { "libxkbcommon" } "; the web needs nothing more." }
+        View { web::data_pagefind_body: "", gap: 16px,
+            Heading { level: 1, "{page.title}" }
+            View { web::data_pagefind_ignore: "", gap: 16px,
+                if !status.is_empty() { Text { color: ThemeColor::Muted, "{status}" } }
+                View { role: Role::Navigation, label: "On this page",
+                    List {
+                        for part in page.toc.iter().filter(|p| p.level == 2) { key: part.id,
+                            ListItem { Link { to: format!("#{}", part.id), "{part.title}" } }
+                        }
+                    }
+                }
+            }
+            Prose { doc: page.body }
         }
+        if let Some(day) = page.updated { Text { color: ThemeColor::Muted, "Updated {day}" } }
     }
 }
 
@@ -99,12 +116,14 @@ const DELIVERY: [(&str, &str, &str); 3] = [
 /// Code in a constant needs no `{{`.
 const EXAMPLE: &str = r#"feature()
     .static_route("/docs/{page}", Doc)
-    .paths(|| DOCS.map(|(slug, _)| format!("/docs/{slug}")))"#;
+    .paths(|| PAGES.iter().map(|p| p.path.to_owned()))"#;
 
 #[component]
 fn RoutingGuide() -> Element {
     ui! {
-        Head { og_image: web_asset!("img/card.png") }
+        Head { title: "Routing · Serge site", og_image: web_asset!("img/card.png") }
+        View { web::data_pagefind_body: "", gap: 16px,
+        Heading { level: 1, "{ROUTING.1}" }
         Paragraph { variant: TextVariant::Lead, "How routes work" }
         Paragraph {
             "A route is a path and the component that draws it. A part in braces, like "
@@ -135,6 +154,10 @@ fn RoutingGuide() -> Element {
         CodeBlock { lang: "rust",
             code: EXAMPLE,
         }
+        Disclosure { summary: "Where a page is not drawn",
+            Paragraph { "An address that " Code { ".paths" } " does not list is the site's 404." }
+        }
+        }
     }
 }
 
@@ -145,18 +168,6 @@ pub fn About() -> Element {
         Head { title: "About · Serge site", og_image: "/favicon.svg" }
         Heading { level: 1, "About" }
         Paragraph { "This site is the " Em { "fixture" } " of serge's static export." }
-    }
-}
-
-/// The one interactive page: hydrated, so its wasm takes over the HTML.
-#[component]
-pub fn Search() -> Element {
-    let query = signal(String::new());
-    ui! {
-        Head { title: "Search · Serge site", og_image: web_asset!("img/card.png") }
-        Heading { level: 1, "Search the site" }
-        Input { label: "Search", placeholder: "Search", value: query(), changed(q) => { query.set(q); } }
-        Text { role: Role::Status, "Results for: {query()}" }
     }
 }
 
@@ -205,7 +216,7 @@ pub fn app() -> SergeApp {
                 .static_route("/", Home)
                 .static_route("/docs", Docs)
                 .static_route("/docs/{page}", Doc)
-                .paths(|| DOCS.map(|(slug, _)| format!("/docs/{slug}")))
+                .paths(|| documents().into_iter().map(|(path, _)| path.to_owned()))
                 .static_route("/about", About)
                 .hydrate_route("/search", Search),
         )

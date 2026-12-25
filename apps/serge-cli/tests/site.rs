@@ -11,8 +11,18 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 const SECURITY_TXT: &str = include_str!("../../serge-site/public/.well-known/security.txt");
-/// `serge_site::STATIC_ONLY`: drawn only by a `static` page.
+/// In `content/docs/install.md`: drawn only by a `static` page.
 const STATIC_ONLY: &str = "Only in the static install guide";
+/// Every page of the site.
+const PAGES: [&str; 7] = [
+    "/",
+    "/docs",
+    "/docs/install",
+    "/docs/markdown",
+    "/docs/routing",
+    "/about",
+    "/search",
+];
 
 fn hyve_serge(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_hyve-serge"))
@@ -109,7 +119,7 @@ fn every_page_gets_its_title_and_head() {
     let install = page(&checked, "/docs/install");
     for want in [
         "<title>Install · Serge site</title>",
-        r#"<meta name="description" content="A small site built with serge.">"#,
+        r#"<meta name="description" content="Install the hyve command, make a first project and open it in the browser.">"#,
         r#"<link rel="canonical" href="https://site.serge.example/docs/install">"#,
         r#"<meta property="og:title" content="Install · Serge site">"#,
         r#"<meta property="og:url" content="https://site.serge.example/docs/install">"#,
@@ -127,6 +137,7 @@ fn every_page_gets_its_title_and_head() {
     assert!(docs.contains(r#"<meta name="description" content="How to build with serge.">"#));
     let home = page(&checked, "/");
     assert!(home.contains("<title>Serge site</title>"), "{home}");
+    assert!(home.contains(r#"<meta name="description" content="A small site built with serge.">"#));
     assert!(home.contains(r#"<link rel="canonical" href="https://site.serge.example/">"#));
     assert!(
         home.contains(r#"<script type="application/ld+json">{"@context":"https://schema.org""#)
@@ -191,14 +202,7 @@ fn a_document_page_is_whole_html_and_its_assets_ship() {
     }
     let og = format!(r#"<meta property="og:image" content="https://site.serge.example{card}">"#);
     assert!(html.contains(&og), "{html}");
-    for path in [
-        "/",
-        "/docs",
-        "/docs/install",
-        "/docs/routing",
-        "/about",
-        "/search",
-    ] {
+    for path in PAGES {
         let html = page(&checked, path);
         assert_eq!(html.matches("<h1").count(), 1, "{path}: {html}");
         assert_eq!(html.matches("<main").count(), 1, "{path}: {html}");
@@ -210,6 +214,39 @@ fn a_document_page_is_whole_html_and_its_assets_ship() {
     let file = std::fs::read("../serge-site/web/img/card.png").unwrap();
     assert!(has(card.as_bytes()));
     assert!(!has(&file[60..160]), "the image is in the program");
+    clean(&out);
+}
+
+/// A file of `content/` is a page: its front matter in the head, its text
+/// as the elements of the content widgets, code in tokens, its picture a
+/// hashed file of the bundle with its size, and links between files as
+/// addresses.
+#[test]
+fn a_markdown_file_is_a_page() {
+    let out = scratch("markdown");
+    build(&out);
+    let checked = serge_web_ssr::VerifiedBundle::open(&out, &["/v1"]).unwrap();
+    let html = page(&checked, "/docs/markdown");
+    let picture = std::fs::read("../serge-site/content/docs/img/build.svg").unwrap();
+    let url = format!("/assets/{}/build.svg", serge_web_ssr::digest(&picture));
+    assert_eq!(checked.assets[&url], picture);
+    for want in [
+        "<title>Pages in Markdown · Serge site</title>",
+        "data-pagefind-body",
+        r##"href="#what-the-build-checks""##,
+        r#"id="what-the-build-checks""#,
+        r#"href="/docs/install#linux""#,
+        r#"<code class="language-rust"><span class="serge-com">/// One document."#,
+        r#"<span class="serge-kw">fn</span> <span class="serge-fn">Doc</span>"#,
+        r#"<code class="language-toml">"#,
+        r#"<th class="serge-table-cell serge-center" scope="col""#,
+        &format!(r#"width="640" height="120" src="{url}""#),
+    ] {
+        assert!(html.contains(want), "missing {want} in\n{html}");
+    }
+    assert!(page(&checked, "/docs/install").contains(r#"id="linux""#));
+    // The compiler's own file in `web/content/` is no file of the app.
+    assert!(checked.assets.keys().all(|u| !u.ends_with("/.gitignore")));
     clean(&out);
 }
 
@@ -241,7 +278,7 @@ fn static_pages_load_no_wasm_and_their_code_stays_out_of_it() {
         "<link rel=\"stylesheet\" id=\"serge-style\" href=\"{}\">",
         sheet.url
     );
-    for path in ["/", "/docs", "/docs/install", "/docs/routing", "/about"] {
+    for path in PAGES.into_iter().filter(|p| *p != "/search") {
         let html = page(path);
         assert!(!html.contains("type=\"module\""), "{path}: {html}");
         assert!(!html.contains("data-serge-prerendered"), "{path}: {html}");
@@ -316,6 +353,7 @@ fn the_build_writes_a_static_site_folder() {
         ("index.html", "Serge site"),
         ("docs.html", "Docs · Serge site"),
         ("docs/install.html", "Install · Serge site"),
+        ("docs/markdown.html", "Pages in Markdown · Serge site"),
         ("docs/routing.html", "Routing · Serge site"),
         ("about.html", "About · Serge site"),
         ("search.html", "Search · Serge site"),
@@ -353,23 +391,28 @@ fn the_build_writes_a_static_site_folder() {
     assert!(!site.join("serge-bundle.json").exists() && !site.join("pages").exists());
 
     let sitemap = read("sitemap.xml");
-    for path in [
-        "/",
-        "/docs",
-        "/docs/install",
-        "/docs/routing",
-        "/about",
-        "/search",
-    ] {
+    for path in PAGES {
         let loc = format!("<loc>https://site.serge.example{path}</loc>");
         assert!(sitemap.contains(&loc), "{loc} in {sitemap}");
     }
-    assert_eq!(sitemap.matches("<loc>").count(), 6, "{sitemap}");
+    assert_eq!(sitemap.matches("<loc>").count(), PAGES.len(), "{sitemap}");
     assert_eq!(
         read("robots.txt"),
         "User-agent: *\nAllow: /\n\nSitemap: https://site.serge.example/sitemap.xml\n"
     );
     assert_eq!(read("_redirects"), "/install /docs/install 301\n");
+    // The search index has the documents, and no other page: its pieces are
+    // one per page.
+    assert!(site.join("pagefind/pagefind.js").is_file());
+    let indexed = std::fs::read_dir(site.join("pagefind/fragment")).unwrap();
+    assert_eq!(indexed.count(), 3, "the pages of /docs");
+    for (file, marked) in [
+        ("docs/install.html", true),
+        ("search.html", false),
+        ("docs.html", false),
+    ] {
+        assert_eq!(read(file).contains("data-pagefind-body"), marked, "{file}");
+    }
     let headers = read("_headers");
     assert!(
         headers.contains("/assets/*\n  ! Cache-Control\n"),

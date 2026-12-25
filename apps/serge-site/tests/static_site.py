@@ -10,7 +10,12 @@ fixture; this checks the folder against the documented rules.
 
 Static pages must load no wasm, and links between them are document
 loads. The hydrated page keeps the server's nodes, `#serge-root` text and
-title through hydration, and then responds. No page breaks the CSP.
+title through hydration, and then searches the documents with the Pagefind
+index of the export, which it loads at the first search. No page breaks the
+CSP.
+
+The build needs Pagefind 1.6.0 on PATH
+(`cargo install pagefind --version =1.6.0 --locked`).
 """
 
 import http.server
@@ -259,11 +264,21 @@ def chrome(driver, base, search_html):
         assert moved == 0, f"the page moved while it loaded: {moved}"
 
         # A disclosure opens with no script of the app.
-        post("/url", {"url": base + "/docs/install"})
         shown = "return document.querySelector('details p').checkVisibility()"
         assert js(shown) is False
-        post(element("//summary[normalize-space(.)='On Linux']") + "/click", {})
+        post(element("//summary[normalize-space(.)='Where a page is not drawn']") + "/click", {})
         assert js(shown) is True
+
+        # A page from Markdown: its code has the theme's colours and its
+        # list of parts leads into it.
+        post("/url", {"url": base + "/docs/markdown"})
+        colours = js("""return ['.language-rust .serge-kw', '.language-rust', '.language-toml .serge-str']
+            .map(s => getComputedStyle(document.querySelector(s)).color)""")
+        assert len(set(colours)) == 3, colours
+        click("What the build checks")
+        until(lambda: js("return location.hash") == "#what-the-build-checks", "the part of the page")
+        click("the Linux part of the install guide")
+        until(lambda: js("return location.pathname + location.hash") == "/docs/install#linux", "the linked part")
 
         # The hydrated page: capture a server node before the wasm runs.
         post("/goog/cdp/execute", {"cmd": "Page.addScriptToEvaluateOnNewDocument", "params": {
@@ -279,15 +294,34 @@ def chrome(driver, base, search_html):
             return d.getElementById('serge-root').textContent""", search_html)
         assert js("return document.getElementById('serge-root').textContent") == server_text
         assert js("return window.serverNode?.isConnected === true"), "hydration replaced the server's nodes"
-        post(element("//input[@placeholder='Search']") + "/value", {"text": "routes"})
-        element("//div[@class='serge-text' and normalize-space(.)='Results for: routes']")
+        asked = "return performance.getEntriesByType('resource').filter(e => e.name.includes('/pagefind/')).length"
+        assert js(asked) == 0, "the index was loaded before anyone searched"
+        field = element("//input[@placeholder='Search']")
+
+        def empty():
+            """As a person does: WebDriver's own clear sends no `input` event."""
+            js("document.querySelector('input').select()")
+            post(field + "/value", {"text": "\ue003"})
+
+        post(field + "/value", {"text": "hash"})
+        element("//div[@role='status' and normalize-space(.)='1 page for “hash”']")
+        element("//li/a[@href='/docs/markdown' and normalize-space(.)='Pages in Markdown']")
+        assert js("return document.querySelector('li strong').textContent") == "hash"
+        empty()
+        element("//div[@role='status' and normalize-space(.)='Type a word to search the documents.']")
+        assert js("return document.querySelectorAll('li').length") == 0
+        post(field + "/value", {"text": "qqqqxx"})
+        element("//div[@role='status' and normalize-space(.)='No page has “qqqqxx”.']")
+        empty()
+        post(field + "/value", {"text": "routes"})
+        element("//li/a[@href='/docs/routing']")
         assert title() == "Search · Serge site"
         # The static page looks as the page the wasm styled does.
         assert look() == static_look, (look(), static_look)
-        # The client does not draw static pages: the link loads the page.
+        # The client does not draw static pages: a result loads its page.
         js("window.stillHere = true")
-        click("Docs")
-        until(lambda: title() == "Docs · Serge site", "the docs page from search")
+        click("Routing")
+        until(lambda: title() == "Routing · Serge site", "the page a search found")
         assert js("return window.stillHere === undefined")
 
         post("/url", {"url": base + "/nope"})
