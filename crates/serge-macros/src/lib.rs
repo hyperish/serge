@@ -1,6 +1,7 @@
 //! Procedural macros of serge: [`ui!`] and [`#[component]`](macro@component).
 //! Use them through `serge::prelude`.
 
+mod asset;
 mod component;
 mod ui;
 
@@ -25,6 +26,25 @@ use proc_macro::TokenStream;
 #[proc_macro]
 pub fn ui(input: TokenStream) -> TokenStream {
     ui::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// A file of the crate's `web/` folder, for `Image { src: .. }` and
+/// wherever a URL goes (`og_image`, a `Link`'s `to`):
+///
+/// ```ignore
+/// Image { src: web_asset!("img/first-run.png"), alt: "The first screen" }
+/// ```
+///
+/// Its address holds the file's hash (`/assets/<sha256>/first-run.png`), so
+/// browsers keep it for good and a changed file has a new one. An image's
+/// size is read when the crate compiles, so the page keeps its place while
+/// it loads. The file must be in the `web/` folder of the app itself: that
+/// folder is what the web build ships.
+#[proc_macro]
+pub fn web_asset(input: TokenStream) -> TokenStream {
+    asset::expand(input.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

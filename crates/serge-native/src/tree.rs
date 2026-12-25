@@ -10,8 +10,8 @@ use std::rc::Rc;
 use hyve::state::{Signal, effect, on_cleanup, signal, untrack};
 use serge_core::paint::track_frame_sources;
 use serge_core::{
-    Attr, AttrValue, Cursor, FrameSource, Handler, Kind, Node, PaintCmd, PaintCtx, Prop, Rect,
-    View, Widget,
+    Attr, AttrValue, Cursor, Form, FrameSource, Handler, Kind, Node, PaintCmd, PaintCtx, Prop,
+    Rect, View, Widget,
 };
 use serge_style::{Style, Theme};
 
@@ -22,8 +22,29 @@ pub(crate) enum NKind {
     Root,
     /// A layout-transparent group (fragment, region, keyed list, item).
     Group,
+    /// Text among the widgets of a sentence.
+    Text,
     /// A built-in widget.
     Widget(Kind),
+}
+
+/// Neighbouring texts and inline widgets of a sentence, drawn as one text in
+/// the style of the widget that holds them.
+pub(crate) struct Run {
+    pub text: String,
+    /// In content coordinates.
+    pub rect: Rect,
+    /// The nodes it is made of.
+    pub members: Vec<usize>,
+}
+
+/// What a widget that mixes text and widgets holds, in order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Piece {
+    /// The run at this index.
+    Run(usize),
+    /// A widget with a box of its own.
+    Node(usize),
 }
 
 pub(crate) struct CanvasState {
@@ -36,6 +57,7 @@ pub(crate) struct CanvasState {
 pub(crate) struct NNode {
     pub access_id: accesskit::NodeId,
     pub kind: NKind,
+    pub form: Form,
     pub style: Style,
     pub attrs: Vec<(Attr, AttrValue)>,
     pub handlers: Vec<Handler>,
@@ -49,6 +71,18 @@ pub(crate) struct NNode {
     pub input: String,
     pub viewport: Option<serge_core::viewport::Slot>,
     pub canvas: Option<CanvasState>,
+    /// The whole text of a widget that mixes text and widgets, as of the
+    /// last layout.
+    pub flat: String,
+    pub pieces: Vec<Piece>,
+    pub runs: Vec<Run>,
+    /// Whether it is drawn as part of a run, so the pointer cannot tell it
+    /// from the text around it.
+    pub in_run: bool,
+    /// A list item's number, from 1.
+    pub ordinal: usize,
+    /// A disclosure's title, in content coordinates.
+    pub title: Rect,
 }
 
 impl NNode {
@@ -58,8 +92,29 @@ impl NNode {
         }
         matches!(
             self.kind,
-            NKind::Widget(Kind::Button | Kind::Slider | Kind::Input | Kind::Checkbox | Kind::Link)
+            NKind::Widget(
+                Kind::Button
+                    | Kind::Slider
+                    | Kind::Input
+                    | Kind::Checkbox
+                    | Kind::Link
+                    | Kind::Disclosure
+            )
         ) && !self.flag(Attr::Disabled)
+    }
+
+    /// Whether its children are hidden: a disclosure that is not open.
+    pub fn closed(&self) -> bool {
+        self.kind == NKind::Widget(Kind::Disclosure) && !self.flag(Attr::Open)
+    }
+
+    /// The box the pointer and the focus ring use: a disclosure's title
+    /// rather than all it shows.
+    pub fn target(&self) -> Rect {
+        match self.kind {
+            NKind::Widget(Kind::Disclosure) => self.title,
+            _ => self.rect,
+        }
     }
 
     pub fn attr(&self, a: Attr) -> Option<&AttrValue> {
@@ -67,6 +122,9 @@ impl NNode {
     }
 
     pub fn text(&self) -> &str {
+        if self.form.mixed {
+            return &self.flat;
+        }
         self.attr(Attr::Text).map_or("", AttrValue::as_str)
     }
 
@@ -78,7 +136,7 @@ impl NNode {
         self.attr(a).is_some_and(AttrValue::as_bool)
     }
 
-    fn set_attr(&mut self, a: Attr, v: AttrValue) {
+    pub fn set_attr(&mut self, a: Attr, v: AttrValue) {
         if a == Attr::InputText {
             self.input = v.as_str().to_owned();
         }
@@ -148,6 +206,7 @@ impl Tree {
         let node = NNode {
             access_id,
             kind,
+            form: Form::default(),
             style: Style::default(),
             attrs: Vec::new(),
             handlers: Vec::new(),
@@ -159,6 +218,12 @@ impl Tree {
             input: String::new(),
             canvas: None,
             viewport: None,
+            flat: String::new(),
+            pieces: Vec::new(),
+            runs: Vec::new(),
+            in_run: false,
+            ordinal: 0,
+            title: Rect::default(),
         };
         let id = match self.free.pop() {
             Some(id) => {
@@ -207,13 +272,81 @@ impl Tree {
         self.dirty = true;
     }
 
-    /// Visits `id`'s subtree in paint order.
+    /// Visits `id`'s subtree in paint order, without what a closed
+    /// disclosure hides.
     pub fn walk(&self, id: usize, f: &mut impl FnMut(usize, &NNode)) {
+        self.visit(id, false, f);
+    }
+
+    /// Visits `id`'s whole subtree, shown or not.
+    pub fn walk_all(&self, id: usize, f: &mut impl FnMut(usize, &NNode)) {
+        self.visit(id, true, f);
+    }
+
+    fn visit(&self, id: usize, hidden: bool, f: &mut impl FnMut(usize, &NNode)) {
         if let Some(n) = self.node(id) {
             f(id, n);
-            for &c in &n.children {
-                self.walk(c, f);
+            if hidden || !n.closed() {
+                for &c in &n.children {
+                    self.visit(c, hidden, f);
+                }
             }
+        }
+    }
+
+    /// `id`'s children, those of its groups in their place.
+    pub fn flat_children(&self, id: usize) -> Vec<usize> {
+        fn collect(tree: &Tree, id: usize, out: &mut Vec<usize>) {
+            let Some(n) = tree.node(id) else { return };
+            for &c in &n.children {
+                match tree.node(c).map(|n| n.kind) {
+                    Some(NKind::Group) => collect(tree, c, out),
+                    Some(_) => out.push(c),
+                    None => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect(self, id, &mut out);
+        out
+    }
+
+    /// The text of `id` with its inline widgets' in place, and what its
+    /// images show. An inline widget is drawn as its text, so a link around
+    /// other widgets has all of theirs.
+    pub fn text_of(&self, id: usize) -> String {
+        let Some(n) = self.node(id) else {
+            return String::new();
+        };
+        let kind = match n.kind {
+            NKind::Widget(kind) => kind,
+            _ => return n.text().to_owned(),
+        };
+        if kind == Kind::Image {
+            return n.attr(Attr::Alt).map_or("", AttrValue::as_str).to_owned();
+        }
+        if !n.form.mixed {
+            return n.text().to_owned();
+        }
+        let mut out = String::new();
+        for c in self.flat_children(id) {
+            if kind.is_inline() {
+                self.all_text(c, &mut out);
+            } else {
+                out.push_str(&self.text_of(c));
+            }
+        }
+        out
+    }
+
+    fn all_text(&self, id: usize, out: &mut String) {
+        let own = self.text_of(id);
+        if !own.is_empty() {
+            out.push_str(&own);
+            return;
+        }
+        for c in self.flat_children(id) {
+            self.all_text(c, out);
         }
     }
 }
@@ -254,7 +387,32 @@ pub(crate) fn mount(ui: &Rc<Shared>, node: Node, parent: usize, view: &View) {
                 mount(ui, c, parent, view);
             }
         }
+        // A link past the navigation is for a keyboard on a web page; a
+        // native screen reader goes to the landmarks.
+        Node::Widget(w) if w.kind == Kind::SkipLink => {}
         Node::Widget(w) => mount_widget(ui, *w, parent, view),
+        Node::Text(text) => {
+            let id = ui.with(|t| t.alloc(NKind::Text, Some(parent), view.clone()));
+            let ui2 = ui.clone();
+            on_cleanup(move || ui2.with(|t| t.remove(id)));
+            let set = {
+                let ui = ui.clone();
+                move |s: String| {
+                    ui.with(|t| {
+                        if let Some(n) = t.node_mut(id) {
+                            n.set_attr(Attr::Text, AttrValue::Str(s));
+                        }
+                    })
+                }
+            };
+            match text {
+                Prop::Static(s) | Prop::Const(s) => set(s),
+                Prop::Dynamic(read) => {
+                    let v = view.clone();
+                    effect(move || v.enter(|| set(read())));
+                }
+            }
+        }
         Node::Region(f) => {
             let group = group(ui, parent, view);
             let (ui, v) = (ui.clone(), view.clone());
@@ -337,6 +495,7 @@ fn group(ui: &Rc<Shared>, parent: usize, view: &View) -> usize {
 fn mount_widget(ui: &Rc<Shared>, w: Widget, parent: usize, view: &View) {
     let Widget {
         kind,
+        form,
         style,
         attrs,
         handlers,
@@ -359,6 +518,7 @@ fn mount_widget(ui: &Rc<Shared>, w: Widget, parent: usize, view: &View) {
                 None
             }
         });
+        n.form = form;
         n.handlers = handlers;
         n.cursor = cursor;
         id
@@ -371,7 +531,7 @@ fn mount_widget(ui: &Rc<Shared>, w: Widget, parent: usize, view: &View) {
         let (ui, v) = (ui.clone(), view.clone());
         effect(move || {
             v.enter(|| {
-                let s = Widget::resolve_style(kind, &style);
+                let s = Widget::resolve_style(kind, form, &style);
                 ui.with(|t| {
                     if let Some(n) = t.node_mut(id) {
                         n.style = s;
@@ -380,7 +540,7 @@ fn mount_widget(ui: &Rc<Shared>, w: Widget, parent: usize, view: &View) {
             })
         });
     } else {
-        let s = Widget::resolve_style(kind, &style);
+        let s = Widget::resolve_style(kind, form, &style);
         ui.with(|t| t.node_mut(id).expect("alive").style = s);
     }
 

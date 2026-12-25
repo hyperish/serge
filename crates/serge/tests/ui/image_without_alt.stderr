@@ -1,0 +1,29 @@
+error[E0277]: `Image` needs the property `alt`
+ --> tests/ui/image_without_alt.rs:4:19
+  |
+4 |     let _ = ui! { Image { src: "/a.png" } };
+  |                   ^^^^^ add `alt`: what the image shows, or `alt: ""` when it is decoration
+  |
+  = help: the trait `serge::widgets::ImageNeedsAlt` is not implemented for `serge::__private::Unset`
+help: the trait `serge::__private::Build` is conditionally implemented for `serge::widgets::Image<S, A>`
+ --> $WORKSPACE/crates/serge-core/src/widgets/content.rs
+  |
+  |           impl<$($p: $needs),+> Build for $name<$($p),+> {
+  |           ^^^^^^^^^^^------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                      |
+  |                      unsatisfied requirement introduced here: `serge::__private::Unset: serge::widgets::ImageNeedsAlt`
+...
+  | / required! {
+  | |     /// An image: `Image { src: web_asset!("img/hero.png"), alt: "The first
+  | |     /// screen" }`. As large as the file unless `width` or `height` says
+  | |     /// otherwise, and never wider than its parent.
+... |
+  | | }
+  | |_- in this macro invocation
+  = note: required for `serge::widgets::Image<serge::__private::Set>` to implement `serge::__private::Build`
+note: required by a bound in `serge::__private::element`
+ --> $WORKSPACE/crates/serge-core/src/builder.rs
+  |
+  | pub fn element<B: Build, F: FnOnce() -> B + Clone + 'static>(f: F) -> Element {
+  |                   ^^^^^ required by this bound in `element`
+  = note: this error originates in the macro `required` (in Nightly builds, run with -Z macro-backtrace for more info)

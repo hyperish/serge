@@ -11,22 +11,20 @@ help: the trait `serge::__private::Children` is not implemented for `Badge<serge
   |
 3 | #[component]
   | ^^^^^^^^^^^^
-  = note: containers (`View`, `Stack`, `Card`) and components with a `children: Element` argument take children
-help: the following other types implement trait `serge::__private::Children`
- --> $WORKSPACE/crates/serge-core/src/widgets.rs
-  |
-  |         impl crate::builder::Children for $name {
-  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |         |
-  |         `serge::widgets::Card`
-  |         `serge::widgets::Stack`
-  |         `serge::widgets::View`
-...
-  | containers!(View, Stack, Card);
-  | ------------------------------ in this macro invocation
+  = note: containers (`View`, `Stack`, `Card`), content widgets (`Paragraph`, `ListItem`, `TableCell`, ..) and components with a `children: Element` argument take children
+  = help: the following other types implement trait `serge::__private::Children`:
+            serge::widgets::Card
+            serge::widgets::Code
+            serge::widgets::Disclosure<S>
+            serge::widgets::Em
+            serge::widgets::Heading<L>
+            serge::widgets::Link
+            serge::widgets::List
+            serge::widgets::ListItem
+          and $N others
 note: required by a bound in `serge::__private::child`
  --> $WORKSPACE/crates/serge-core/src/builder.rs
   |
   | pub fn child<B: Children>(builder: B, child: Element) -> B {
   |                 ^^^^^^^^ required by this bound in `child`
-  = note: this error originates in the attribute macro `component` which comes from the expansion of the macro `containers` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the attribute macro `component` (in Nightly builds, run with -Z macro-backtrace for more info)

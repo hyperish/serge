@@ -12,6 +12,7 @@
 use serge_style::{Palette, Style, Theme, props_css, scale};
 
 use crate::element::Kind;
+use crate::form::{CellHeader, Form, TextVariant, heading_props};
 
 /// The first bytes of every `serge.css`, which a builder can check for.
 pub const STYLESHEET_HEADER: &str =
@@ -43,7 +44,34 @@ code, kbd, pre, samp { font-family: var(--serge-font-mono); }
 pre { overflow-x: auto; }
 "#;
 
-const INTERACTION: &str = r#".serge-text, .serge-button, .serge-link, .serge-checkbox span { white-space: pre-wrap; overflow-wrap: anywhere; }
+/// How the content widgets sit in the page: blocks of text instead of flex
+/// containers, inline widgets that take the sentence's own font and color,
+/// a table's parts. After the kinds' rules, so it wins over the shared one.
+const CONTENT: &str = r#".serge-heading, .serge-paragraph, .serge-code-block, .serge-table, .serge-mixed { display: block; }
+.serge-strong, .serge-em, .serge-code, .serge-span { margin: 0; border: 0 solid; }
+.serge-em { font-style: italic; }
+.serge-code { font-family: var(--serge-font-mono); font-size: 0.9em; padding-top: 0.1em; padding-bottom: 0.1em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+:is(.serge-paragraph, .serge-heading, .serge-list-item, .serge-table-cell, .serge-strong, .serge-em, .serge-code, .serge-span) > .serge-link { display: inline; font-size: inherit; font-weight: inherit; line-height: inherit; text-decoration: underline; }
+.serge-code-block > code { white-space: pre; overflow-wrap: normal; }
+.serge-list { padding-left: 1.5rem; }
+.serge-list-item { display: list-item; }
+.serge-list-item > .serge-list { padding-top: 0.25rem; }
+.serge-image { display: block; box-sizing: border-box; margin: 0; border: 0 solid; position: relative; min-width: 0; height: auto; }
+.serge-table { overflow-x: auto; }
+.serge-table > table { border-collapse: collapse; width: 100%; }
+.serge-table-head { display: table-header-group; }
+.serge-table-body { display: table-row-group; }
+.serge-table-row { display: table-row; }
+.serge-table-cell { display: table-cell; vertical-align: top; text-align: start; border-width: 0 0 1px; border-color: var(--serge-border); }
+.serge-disclosure { display: block; }
+.serge-disclosure > summary { cursor: pointer; font-weight: 600; }
+.serge-disclosure > summary ~ * { margin-top: 0.5rem; }
+.serge-skip-link { position: absolute; top: 0.5rem; left: 0.5rem; z-index: 1000; text-decoration: none; }
+.serge-skip-link:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+"#;
+
+const INTERACTION: &str = r#".serge-text, .serge-button, .serge-link, .serge-checkbox span, .serge-heading, .serge-paragraph, .serge-list-item, .serge-disclosure > summary { white-space: pre-wrap; overflow-wrap: anywhere; }
+.serge-table-cell { white-space: pre-wrap; overflow-wrap: break-word; }
 .serge-button { cursor: pointer; }
 .serge-button:hover { filter: brightness(1.08); }
 .serge-button:active { filter: brightness(0.92); }
@@ -106,9 +134,12 @@ pub fn stylesheet(palette: &Palette) -> String {
         variables(light, false)
     ));
     css.push_str(DOCUMENT);
-    // Every widget starts from the default style, then its kind's.
+    // Every widget starts from the default style, then its kind's. An
+    // inline widget keeps the sentence's font and color, and an image its
+    // own size.
     let classes: Vec<_> = Kind::ALL
         .iter()
+        .filter(|k| **k == Kind::Link || !(k.is_inline() || **k == Kind::Image))
         .map(|k| format!(".{}", k.shape().class))
         .collect();
     css.push_str(&format!(
@@ -126,6 +157,28 @@ pub fn stylesheet(palette: &Palette) -> String {
             ));
         }
     }
+    for level in 1..=6 {
+        css.push_str(&format!(
+            "h{level}.{} {{ {} }}\n",
+            Kind::Heading.shape().class,
+            props_css(heading_props(level))
+        ));
+    }
+    let header = Form {
+        header: Some(CellHeader::Column),
+        ..Form::default()
+    };
+    css.push_str(&format!(
+        "th.{} {{ {} }}\n",
+        Kind::TableCell.shape().class,
+        props_css(header.props(Kind::TableCell))
+    ));
+    for v in TextVariant::ALL {
+        if let Some(class) = v.class() {
+            css.push_str(&format!(".{class} {{ {} }}\n", props_css(v.props())));
+        }
+    }
+    css.push_str(CONTENT);
     css.push_str(INTERACTION);
     css
 }

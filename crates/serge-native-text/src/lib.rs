@@ -61,6 +61,7 @@ impl TextLayout {
 struct Key {
     size: u32,
     weight: u16,
+    line_height: u32,
     max_width: Option<u32>,
 }
 
@@ -97,15 +98,18 @@ impl TextSystem {
         }
     }
 
-    /// Lays out `text` (wrapped at `max_width` when given).
+    /// Lays out `text` (wrapped at `max_width` when given); `line_height` is
+    /// in multiples of `size`, as the web target's `line-height`.
     pub fn layout(
         &mut self,
         text: &str,
         size: f32,
         weight: u16,
+        line_height: f32,
         max_width: Option<f32>,
     ) -> TextLayout {
-        self.layout_ref(text, size, weight, max_width).clone()
+        self.layout_ref(text, size, weight, line_height, max_width)
+            .clone()
     }
 
     /// Borrows the shaped paragraph until the next mutable access to the text system.
@@ -114,6 +118,7 @@ impl TextSystem {
         text: &str,
         size: f32,
         weight: u16,
+        line_height: f32,
         max_width: Option<f32>,
     ) -> &TextLayout {
         // Key on the actual line-breaking width, including its half-pixel rounding allowance.
@@ -121,6 +126,7 @@ impl TextSystem {
         let key = Key {
             size: size.to_bits(),
             weight,
+            line_height: line_height.to_bits(),
             max_width: wrap.map(f32::to_bits),
         };
         if self
@@ -141,9 +147,8 @@ impl TextSystem {
         b.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
             weight,
         ))));
-        // The web target's `line-height: 1.25`.
         b.push_default(StyleProperty::LineHeight(
-            parley::LineHeight::FontSizeRelative(1.25),
+            parley::LineHeight::FontSizeRelative(line_height),
         ));
         let mut layout: parley::Layout<()> = b.build(text);
         layout.break_all_lines(wrap);
@@ -168,7 +173,7 @@ impl TextSystem {
         }
         let out = TextLayout {
             width: layout.width(),
-            height: layout.height().max(size * 1.2),
+            height: layout.height().max(size * line_height.min(1.2)),
             runs,
         };
         self.cached_layouts += 1;
@@ -185,9 +190,10 @@ impl TextSystem {
         text: &str,
         size: f32,
         weight: u16,
+        line_height: f32,
         max_width: Option<f32>,
     ) -> (f32, f32) {
-        let l = self.layout_ref(text, size, weight, max_width);
+        let l = self.layout_ref(text, size, weight, line_height, max_width);
         (l.width.ceil(), l.height.ceil())
     }
 }
@@ -199,10 +205,12 @@ mod tests {
     #[test]
     fn wider_text_measures_wider_and_wraps() {
         let mut t = TextSystem::new();
-        let (w1, h1) = t.measure("Count: 0", 16.0, 400, None);
-        let (w2, _) = t.measure("Count: 0 and more words here", 16.0, 400, None);
+        let (w1, h1) = t.measure("Count: 0", 16.0, 400, 1.25, None);
+        let (w2, _) = t.measure("Count: 0 and more words here", 16.0, 400, 1.25, None);
         assert!(w1 > 0.0 && h1 > 0.0 && w2 > w1, "{w1} {w2}");
-        let (_, wrapped) = t.measure("Count: 0 and more words here", 16.0, 400, Some(60.0));
+        let (_, wrapped) = t.measure("Count: 0 and more words here", 16.0, 400, 1.25, Some(60.0));
         assert!(wrapped > h1, "wrapping adds lines");
+        let (_, airy) = t.measure("Count: 0", 16.0, 400, 1.6, None);
+        assert_eq!((h1, airy), (20.0, 26.0), "lines are size times line height");
     }
 }

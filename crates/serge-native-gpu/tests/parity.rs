@@ -93,7 +93,7 @@ fn scene(text: &mut TextSystem) -> Vec<ScenePrimitive> {
     .into_iter()
     .enumerate()
     {
-        let layout = text.layout(line, size, if i == 2 { 700 } else { 400 }, None);
+        let layout = text.layout(line, size, if i == 2 { 700 } else { 400 }, 1.25, None);
         let origin = Point::new(16.3 + i as f32 * 0.37, 210.0 + i as f32 * 27.6);
         s.extend(layout.primitives(origin, c(0x212529, 255)));
     }
@@ -105,6 +105,7 @@ fn scene(text: &mut TextSystem) -> Vec<ScenePrimitive> {
         "Clipped label that runs past the card edge",
         14.0,
         400,
+        1.25,
         None,
     );
     s.extend(layout.primitives(Point::new(24.0, 40.0), c(0x495057, 255)));

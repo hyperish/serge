@@ -14,7 +14,7 @@ mod props;
 pub mod scale;
 mod theme;
 
-pub use props::{Style, StyleProp, props_css};
+pub use props::{LINE_HEIGHT, Style, StyleProp, props_css};
 pub use theme::{
     CONTRAST_PAIRS, ContrastIssue, Palette, StyleColor, Theme, ThemeColor, contrast_ratio,
 };
@@ -214,6 +214,28 @@ impl Overflow {
             Overflow::Visible => "visible",
             Overflow::Hidden => "hidden",
             Overflow::Scroll => "auto",
+        }
+    }
+}
+
+/// How an image fills a box of another shape (CSS `object-fit`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Fit {
+    /// Stretched to the box.
+    #[default]
+    Fill,
+    /// Scaled to cover the box, keeping its shape; the rest is cut off.
+    Cover,
+    /// Scaled to fit inside the box, keeping its shape.
+    Contain,
+}
+
+impl Fit {
+    pub(crate) fn css(self) -> &'static str {
+        match self {
+            Fit::Fill => "fill",
+            Fit::Cover => "cover",
+            Fit::Contain => "contain",
         }
     }
 }

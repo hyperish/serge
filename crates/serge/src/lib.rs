@@ -27,10 +27,11 @@ pub use serge_adapter_client::{RemoteTransport, SharedRingBuf};
 #[cfg(not(target_arch = "wasm32"))]
 pub use serge_core::runtime;
 pub use serge_core::{
-    Callback, Cursor, Element, FrameSource, IntoElement, Kind, PaintCmd, PaintCtx, Point, Rect,
-    RouteComponent, RouteParams, ScenePrimitive, View, sleep, spawn,
+    Callback, CellHeader, Cursor, Element, FrameSource, IntoElement, Kind, Loading, PaintCmd,
+    PaintCtx, Point, Rect, Role, RouteComponent, RouteParams, ScenePrimitive, TextVariant, View,
+    WebAsset, sleep, spawn,
 };
-pub use serge_macros::{component, render_value, ui};
+pub use serge_macros::{component, render_value, ui, web_asset};
 /// Dispatches a macro-checked, capture-free render calculation.
 #[doc(hidden)]
 #[inline(always)]
@@ -361,7 +362,7 @@ pub fn hydrated<T: hyve::api::Wire + hyve::validate::Validate>(
 }
 
 pub use serge_style::{
-    Color, ContrastIssue, Layout, Length, Overflow, Palette, Position, StyleColor, Theme,
+    Color, ContrastIssue, Fit, Layout, Length, Overflow, Palette, Position, StyleColor, Theme,
     ThemeColor, pct, px, rem, scale,
 };
 
@@ -409,16 +410,18 @@ pub mod prelude {
     // `start`/`end` would turn ordinary `let start = ..` bindings into
     // constant patterns in every file that imports the prelude.
     pub use crate::widgets::{
-        Button, Canvas, Card, Checkbox, Input, Link, ProgressBar, Slider, Stack, Styled, Text,
-        View, h_stack, v_stack,
+        Button, Canvas, Card, Checkbox, Code, CodeBlock, Disclosure, Em, Heading, Image, Input,
+        Link, List, ListItem, Paragraph, ProgressBar, SkipLink, Slider, Span, Stack, Strong,
+        Styled, Table, TableBody, TableCell, TableHead, TableRow, Text, View, h_stack, v_stack,
     };
     pub use crate::{
-        AuthState, Callback, Color, Element, FrameSource, PaintCtx, Point, Rect, RemoteTransport,
-        RequireAuth, Run, SergeApp, SharedRingBuf, UiFeature, back, component, feature, location,
-        navigate, px, sleep, spawn, ui,
+        AuthState, Callback, CellHeader, Color, Element, FrameSource, Loading, PaintCtx, Point,
+        Rect, RemoteTransport, RequireAuth, Role, Run, SergeApp, SharedRingBuf, TextVariant,
+        UiFeature, WebAsset, back, component, feature, location, navigate, px, sleep, spawn, ui,
+        web_asset,
     };
     pub use serge_core::{Head, Icon, native, web};
-    pub use serge_style::{Align, Layout, Overflow, Position, StyleColor, ThemeColor, scale};
+    pub use serge_style::{Align, Fit, Layout, Overflow, Position, StyleColor, ThemeColor, scale};
 }
 
 #[doc(hidden)]

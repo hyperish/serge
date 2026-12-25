@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" font-family="system-ui, sans-serif" font-size="20" text-anchor="middle">
+  <rect width="640" height="160" rx="12" fill="#eef1f6"/>
+  <g fill="#fff" stroke="#8a93a5" stroke-width="2">
+    <rect x="24" y="48" width="160" height="64" rx="8"/>
+    <rect x="240" y="48" width="160" height="64" rx="8"/>
+    <rect x="456" y="48" width="160" height="64" rx="8"/>
+  </g>
+  <g fill="none" stroke="#3b5bdb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M192 80h36m-9-9 9 9-9 9"/>
+    <path d="M408 80h36m-9-9 9 9-9 9"/>
+  </g>
+  <g fill="#1d1f24">
+    <text x="104" y="87">/docs/routing</text>
+    <text x="320" y="87">/docs/{page}</text>
+    <text x="536" y="87">Doc</text>
+  </g>
+</svg>

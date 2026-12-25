@@ -1,12 +1,12 @@
 # 04. 결정 기록 (serge)
 
-> 기준일 2026-12-08 · 결정은 **확정**이며, 이전 기록의 제안과 구현 상태는 각 항목에 표시합니다.
+> 기준일 2026-12-25 · 결정은 **확정**이며, 이전 기록의 제안과 구현 상태는 각 항목에 표시합니다.
 
 `serge`의 설계 결정과 그 근거를 추적합니다.
 
 ## 열려 있는 결정
 
-현재 4건입니다.
+현재 3건입니다.
 
 - **#5 · 정적 사이트의 URL 형식** (제안, 2026-12-08). 아래 "정적 호스트" 기록의 export가 라우트를 어떤 파일 이름으로 쓰고, 어떤 주소를 canonical로 둘지입니다. 사용자가 정할 것은 아니고, 확인 결과에 따라 고릅니다.
   - **기본**: 끝 슬래시 없는 canonical(`/docs/install`)과 `<path>.html` 파일입니다. serge의 라우트 패턴이 끝 슬래시를 금지하기 때문입니다(`crates/serge-web-ssr/src/manifest.rs:198`).
@@ -17,13 +17,6 @@
   - **맥락**: 호스트가 Cloudflare Pages이고 정본이 apex `hyperish.co`라는 것은 사이트의 결정입니다(아래 "상용 수준 폴리싱").
 - **#6 · M5 릴리스의 버전** (제안, 2026-12-08). 색 프로퍼티가 `Color`에서 `StyleColor`로 바뀌는 깨지는 변경이 들어가므로 0.1.x 패치로는 낼 수 없습니다. `v0.2.0`은 패밀리 마일스톤에서 Phase 2를 뜻하므로(`hyperish/docs` `00-vision.md` 마일스톤 표, 아래 Phase 컷), 0.2.0으로 낼지와 Phase·버전의 대응을 사용자가 정합니다.
   - 그 표에서 `v0.2.0`은 Phase 2를 마친 버전이고, 프리릴리스가 아닌 Phase 버전은 패밀리 완료 기준을 채워야 붙입니다(`hyperish/docs` `05-development-rules.md` §5). 그래서 M5 릴리스를 0.2.0으로 내면 Phase 2를 마쳤다는 뜻이 됩니다. M5 단계는 [`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)에 있습니다.
-- **#7 · serge의 웹 에셋 매크로와 `hyve::asset!`** (제안, 2026-12-08). `01-dx-and-dsl.md` §1 "콘텐츠 위젯과 head"는 `Image`가 쓰는 웹 에셋 매크로를 `asset!`으로 적었는데, hyve에는 이미 같은 이름의 다른 매크로가 있습니다. 아래 (a)와 (b) 가운데 어느 쪽으로 할지는 계획의 M3에서 이 매크로를 만들기 전에 정해야 합니다.
-  - **hyve의 `asset!`** (구현됨): 경로는 선언 패키지의 루트 기준이고(앞의 `/`는 있어도 되고 없어도 됨), 파일 바이트를 컴파일할 때 넣으며, `hyve::prelude`가 내보냅니다(hyve `crates/hyve/src/lib.rs:69-76`, `:83`, hyve `docs/05-implementation-plan.md`의 Phase 2 기록).
-  - **serge에 적은 매크로** (계획): 경로는 앱의 `web/` 기준이고, 프로덕션의 해시 URL과 이미지의 고유 크기를 줍니다.
-  - **(a) serge 매크로에 다른 이름**: 웹 에셋 매크로에 serge만의 이름을 줍니다(예: `web_asset!`). 두 매크로의 뜻이 이름으로 갈리고 prelude 충돌이 없습니다. 대신 에셋을 가리키는 매크로가 패밀리에 둘이 됩니다.
-  - **(b) `hyve::asset!`과 한 경로 규칙**: `asset!` 하나가 hyve의 경로 규칙(패키지 루트 기준, 예: `asset!("/web/img/hero.png")`)을 쓰고, 내는 값만 타깃에 따라 다르게 합니다(예: 웹 이미지는 해시 URL과 고유 크기를 serge 타입으로 주고, 네이티브는 지금의 hyve처럼 바이트를 넣음). 이때 `hyve::prelude`와 `serge::prelude`가 둘 다 `asset!`을 내보내면, 확정 예시(`01-dx-and-dsl.md` §1)처럼 두 prelude를 glob으로 함께 가져오는 파일에서 `asset!`을 쓰는 순간 이름이 모호하다는 컴파일 오류가 납니다. 패밀리 규칙도 함께 가져오는 prelude 사이의 같은 심볼을 막습니다(`hyperish/docs` `06-naming-conventions.md` §3). 그래서 이 방식에서는 `asset!`을 한쪽 prelude에서만 내보내야 합니다.
-  - **어느 쪽이든**: 해시 URL을 컴파일 때 정할 수 있는 것은 빌더가 고쳐 쓰지 않는 파일(이미지 등)뿐입니다. 빌더는 CSS·JS·매니페스트 안의 참조를 해시 URL로 바꾼 뒤 그 바이트로 해시를 냅니다(`crates/serge-web-dev/src/production.rs:176-185`).
-  - **지금**: serge에는 이 매크로가 없습니다.
 - **#8 · 빌드에 들어가는 `MPL-2.0` 크레이트 `option-ext`** (2026-12-08 기록). `serge/native-system`이 쓰는 directories 6.0.0이 `dirs-sys` 0.5.0을 거쳐 `option-ext` 0.2.0(`MPL-2.0`)을 끌어와, macOS·Windows·Linux 빌드에 컴파일됩니다. 그 코드를 실제로 부르는 것은 Linux 경로(`dirs-sys`의 `xdg_user_dirs`)뿐입니다. 2026-11-26에 directories를 들일 때의 기록은 직접 의존성의 라이선스만 적었습니다. 수정하지 않는 외부 의존성이지만, `MPL-2.0`은 파일 단위 카피레프트라 패밀리 규칙이 외부 의존성에 요구하는 허용 라이선스가 아닙니다(`hyperish/docs` `05-development-rules.md` §7의 6번). 수정하지 않은 파일은 `MIT` 코드와 함께 배포할 수 있지만, 배포할 때 그 파일의 소스를 받을 수 있게 해야 합니다. 규칙의 예외로 기록하고 이대로 둘지, `directories`를 다른 크레이트나 직접 구현으로 바꿀지 사용자가 정합니다. 기록은 [선택형 네이티브 어댑터](02-architecture.md)에 있습니다.
 
 ## 결정됨
@@ -66,6 +59,18 @@
       - 반응형은 내재적 레이아웃(줄바꿈, `basis`, 최소·최대, 퍼센트)으로만 만듭니다. 미디어 쿼리는 IR에 두지 않습니다. grid는 `Prose`의 표와 함께 미룹니다(아래 "`Prose`").
       - 같은 배치를 브라우저와 taffy가 375px에서 같은 상자로 내는지 검사합니다(`crates/serge/tests/support/layout.rs`).
   - **구현 상태**: M2에서 구현했습니다(2026-12-14, 공개 전). 색 프로퍼티의 값 타입이 바뀌는 깨지는 변경이고, 릴리스 버전은 #6에서 정합니다. 빌드한 플레이그라운드의 모든 페이지와 사이트 fixture(`apps/serge-site`) 정적 export의 모든 페이지는 JS를 끄고 Chrome에서 엽니다. wasm을 싣지 않는 `static` 페이지도 같습니다. 이때 OS의 라이트·다크를 따르는지, 375px에서 가로 스크롤과 끊긴 낱말이 없는지 봅니다. 하이드레이션하는 첫 페이지는 첫 프레임부터 색이 바뀌지 않는지도 봅니다. 그 페이지의 내비게이션이 여는 화면도 모두 375px에서 같은 검사를 합니다(`apps/serge-playground/tests/browser/static_theme.py`, CI의 브라우저 작업). 여러 마디 경로는 템플릿에 굽고, 제네릭 인자의 `T::X`는 웹 타깃이 복제본마다 구운 값과 비교해 다른 것만 적용합니다([여러 마디 경로](01-dx-and-dsl.md)). [테마 색](01-dx-and-dsl.md) · [프로퍼티 값](01-dx-and-dsl.md) · [스타일 모델과 골격](03-adapters-and-pipeline.md#style-model)
+- **웹 에셋 매크로는 `web_asset!`** (확정, 2026-12-25, 사용자. 열린 결정 #7을 닫음)
+  - **결정**: serge의 웹 에셋 매크로에 serge만의 이름을 줍니다. 경로는 선언한 크레이트의 `web/` 기준이고, 값은 프로덕션의 해시 URL과 이미지의 고유 크기를 가진 `WebAsset`입니다. `serge::prelude`가 내보냅니다.
+  - **이유**: hyve에는 뜻이 다른 `hyve::asset!`이 있습니다(경로는 선언 패키지의 루트 기준, 값은 컴파일할 때 넣은 바이트). 두 prelude를 glob으로 함께 가져오는 것이 확정 예시(`01-dx-and-dsl.md` §1)라, 같은 이름을 둘 다 내보내면 쓰는 순간 모호하다는 컴파일 오류가 납니다. 패밀리 규칙도 이런 겹침을 막습니다(`hyperish/docs` `06-naming-conventions.md` §3).
+  - **고르지 않은 방식**: `asset!` 하나가 타깃에 따라 다른 값을 내기. 이름은 하나로 끝나지만 한쪽 prelude에서만 내보낼 수 있습니다.
+  - **대가**: 에셋을 가리키는 매크로가 패밀리에 둘입니다. [콘텐츠 위젯과 head](01-dx-and-dsl.md)
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전). 매크로는 `crates/serge-macros/src/asset.rs`, 번들에 없는 에셋을 찾는 검사는 `crates/serge-web-dev/src/production.rs`의 `check_assets`입니다.
+- **서식 있는 글의 표현과, HTML 요소를 고르는 프로퍼티** (제안, 2026-12-25, M3)
+  - **글자 노드**: 글자와 문장 안의 위젯이 섞인 위젯은 자식을 순서대로 갖고, 글자는 `serge-core`의 새 노드(`Node::Text`)입니다. 웹과 SSR에서는 요소 없는 텍스트 노드라 HTML이 커지지 않습니다. 하이드레이션은 섞인 위젯 안의 서버 텍스트 노드를 지우고 다시 만듭니다(HTML 파서가 이웃한 텍스트 노드를 합치고 빈 것을 없애 짝을 맞출 수 없음). M4의 `Prose`도 같은 노드를 씁니다.
+    - 고르지 않은 방식: 글자마다 `<span>`을 만들기. 문서 페이지의 HTML과 하이드레이션할 요소가 크게 늘어납니다.
+  - **요소를 고르는 값**: `role`·`level`·`variant`·`ordered`·`header`는 위젯을 만들 때 고정하고(`serge-core`의 `Form`), 두 웹 렌더러와 네이티브가 같은 표에서 요소·클래스·기본 스타일을 읽습니다. 시그널을 읽는 식은 컴파일 오류입니다.
+    - 고르지 않은 방식: 시그널이 바뀔 때 요소를 새로 만들어 자식을 옮기기. 포커스와 스크롤을 잃고, 쓸 곳도 거의 없습니다. 필요하면 `if`로 씁니다.
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전). `Kind`·`Node`·`Attr`에 값이 늘고 `Kind::html`이 없어지는 깨지는 변경입니다. [콘텐츠 위젯과 head](01-dx-and-dsl.md)
 - **접근성 이름과 역할을 모든 타깃에** (제안, 2026-12-08)
   - **결정**: 모든 위젯이 공통 프로퍼티 `label`과 `role`을 받고, 모든 타깃이 이를 씁니다. 랜드마크 역할(`Role::Main`, `Role::Navigation` 등)도 여기에 들어갑니다.
     - 웹과 SSR은 역할에 맞는 요소(`<main>`, `<nav>`)나 `role`·`aria-label` 속성을 씁니다. 역할 없는 `<div>`(ARIA의 `generic`)처럼 이름을 가질 수 없는 요소에는 `aria-label`을 쓰지 않고 개발 빌드가 경고합니다.
@@ -75,7 +80,7 @@
   - **바뀌는 기록**: 2026-11-18~19 확정 기록 "`web::*`/`native::*` 네임스페이스 확정"에서 네임스페이스 규칙은 그대로입니다. 바뀌는 것은 `01-dx-and-dsl.md` §1이 `web::aria_label`을 웹 전용 시맨틱 속성으로 분류한 부분뿐입니다.
   - **고르지 않은 방식**: `web::` 속성을 더 늘리기(`aria_*`, `tabindex`). 웹에서만 동작해 네이티브와 갈라집니다.
   - **지금**: 위젯에 이름과 역할을 주는 공통 프로퍼티는 없고, 앱이 정하는 길은 웹의 `web::aria_label`·`web::role`입니다(`crates/serge-core/src/target_attrs.rs:24-31`). 예외는 외부 뷰포트의 `label`로, 웹과 SSR은 `role="img"`와 `aria-label`로(`crates/serge-web-dom/src/viewport.rs:38-40`, `crates/serge-web-ssr/src/render.rs:103-104`), 네이티브는 AccessKit 이름으로 씁니다. 네이티브의 역할은 위젯 종류로 정해지고, 이름은 위젯의 글자(`Text`는 값), 뷰포트의 `label`, 루트 창의 제목에서 옵니다(`crates/serge-native/src/accessibility.rs:17-38`, `:54-63`).
-  - **구현 상태**: 없습니다. 계획의 M3입니다. [콘텐츠 위젯과 head](01-dx-and-dsl.md)
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전). 위 "지금"은 M3 앞의 모습입니다. [콘텐츠 위젯과 head](01-dx-and-dsl.md)
 - **`Prose`: 이번 단계의 단일 UI 문법 원칙 예외** (제안, 2026-12-08)
   - **규칙**: 이번 단계에 더하는 새 위젯(`Heading`, `Image`, `Table`, `Disclosure` 등)은 웹과 SSR에서 완전하고, 네이티브에서는 1단계까지 갑니다. 1단계는 그려지고 AccessKit 역할이 있는 수준이며, 완전한 구현은 채팅·모바일 단계에서 합니다. 같은 `ui!` 트리가 모든 타깃에서 돈다는 단일 UI 문법 원칙(`00-overview.md` §1, `02-architecture.md` §2 "단일 반응성 및 UI 문법")을 지키기 위한 하한입니다.
   - **예외**: `serge-content`가 Markdown으로 만든 문서를 그리는 `Prose`는 이번 단계에서 웹과 SSR 전용입니다. 위 원칙의 예외입니다.

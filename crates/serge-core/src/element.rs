@@ -8,6 +8,7 @@ use std::rc::Rc;
 use hyve::Scope;
 use serge_style::{Style, StyleProp};
 
+use crate::form::{Form, WebAsset};
 use crate::paint::{PaintCtx, Rect};
 
 /// A piece of UI. What `ui!` and `#[component]` functions return.
@@ -46,6 +47,10 @@ pub enum Node {
     Empty,
     /// A built-in widget.
     Widget(Box<Widget>),
+    /// Text among the widgets of a sentence (`Paragraph { "Run " Code { ..
+    /// } }`): on the web a text node with no element of its own. Only inside
+    /// widgets that mix the two ([`Kind::is_rich`]).
+    Text(Prop<String>),
     /// Children in order.
     Fragment(Vec<Node>),
     /// A reactive region (`if`, a component whose properties read signals):
@@ -66,6 +71,10 @@ impl fmt::Debug for Node {
                 .field("kind", &w.kind)
                 .field("children", &w.children)
                 .finish_non_exhaustive(),
+            Node::Text(p) => match p {
+                Prop::Static(t) | Prop::Const(t) => f.debug_tuple("Text").field(t).finish(),
+                Prop::Dynamic(_) => f.write_str("Text(..)"),
+            },
             Node::Fragment(c) => f.debug_tuple("Fragment").field(c).finish(),
             Node::Region(_) => f.write_str("Region(..)"),
             Node::Keyed(_) => f.write_str("Keyed(..)"),
@@ -117,6 +126,41 @@ pub enum Kind {
     ProgressBar,
     /// Text that navigates to a route when activated.
     Link,
+    /// A title of one of six levels.
+    Heading,
+    /// A paragraph: text with inline widgets in it.
+    Paragraph,
+    /// Important words of a sentence.
+    Strong,
+    /// Stressed words of a sentence.
+    Em,
+    /// Code in a sentence.
+    Code,
+    /// A piece of a sentence with no meaning of its own.
+    Span,
+    /// Lines of code.
+    CodeBlock,
+    /// A bulleted or numbered list.
+    List,
+    /// An item of a list.
+    ListItem,
+    /// An image.
+    Image,
+    /// A table.
+    Table,
+    /// A table's header rows.
+    TableHead,
+    /// A table's rows.
+    TableBody,
+    /// A row of cells.
+    TableRow,
+    /// A cell.
+    TableCell,
+    /// A title that shows and hides what is under it.
+    Disclosure,
+    /// A link past the navigation, seen only while it has the keyboard
+    /// focus. Native windows leave it out.
+    SkipLink,
 }
 
 impl Kind {
@@ -172,7 +216,66 @@ impl Kind {
                 P::Background(T(Border, 100)),
             ],
             Kind::Link => &[P::Color(T(Primary, 100))],
+            Kind::Heading
+            | Kind::Em
+            | Kind::Span
+            | Kind::Table
+            | Kind::TableHead
+            | Kind::TableBody => &[],
+            Kind::Paragraph | Kind::ListItem => &[P::LineHeight(1.6)],
+            Kind::Strong => &[P::FontWeight(700)],
+            Kind::Code => &[
+                P::Background(T(CodeBackground, 100)),
+                P::Radius(Rem(0.25)),
+                P::PaddingX(Rem(0.25)),
+            ],
+            Kind::CodeBlock => &[
+                P::PaddingX(Rem(1.0)),
+                P::PaddingY(Rem(0.75)),
+                P::Radius(Rem(0.5)),
+                P::Background(T(CodeBackground, 100)),
+                P::FontSize(Rem(0.875)),
+                P::LineHeight(1.6),
+                P::OverflowX(serge_style::Overflow::Scroll),
+            ],
+            Kind::List => &[P::Gap(Rem(0.25))],
+            Kind::Image => &[P::MaxWidth(serge_style::Length::Percent(100.0))],
+            Kind::TableRow => &[P::Layout(Layout::Row)],
+            Kind::TableCell => &[
+                P::PaddingX(Rem(0.75)),
+                P::PaddingY(Rem(0.5)),
+                P::LineHeight(1.5),
+                P::Grow(1.0),
+                P::Basis(Px(0.0)),
+                P::MinWidth(Px(0.0)),
+            ],
+            Kind::Disclosure => &[P::Gap(Rem(0.5))],
+            Kind::SkipLink => &[
+                P::PaddingX(Rem(1.0)),
+                P::PaddingY(Rem(0.5)),
+                P::Radius(Rem(0.5)),
+                P::Background(T(Primary, 100)),
+                P::Color(T(OnPrimary, 100)),
+                P::FontWeight(600),
+            ],
         }
+    }
+
+    /// Whether it is part of a sentence: allowed inside a paragraph.
+    pub const fn is_inline(self) -> bool {
+        matches!(
+            self,
+            Kind::Strong | Kind::Em | Kind::Code | Kind::Span | Kind::Link
+        )
+    }
+
+    /// Whether it takes text and widgets in any order.
+    pub const fn is_rich(self) -> bool {
+        self.is_inline()
+            || matches!(
+                self,
+                Kind::Heading | Kind::Paragraph | Kind::ListItem | Kind::TableCell
+            )
     }
 
     /// The resolved style a widget of this kind starts from.
@@ -283,6 +386,23 @@ pub enum Attr {
     Href,
     /// Disabled state.
     Disabled,
+    /// The accessible name.
+    Label,
+    /// A heading's anchor (`#install`).
+    Anchor,
+    /// An image's file.
+    Source,
+    /// What an image shows, in words.
+    Alt,
+    /// Whether an image loads with the page ([`AttrValue::Bool`]) rather
+    /// than when it comes near.
+    Eager,
+    /// Whether an image is the first to load.
+    Priority,
+    /// Whether a disclosure is open.
+    Open,
+    /// A code block's language.
+    Language,
 }
 
 /// An attribute value.
@@ -294,6 +414,8 @@ pub enum AttrValue {
     Num(f32),
     /// A flag.
     Bool(bool),
+    /// A file the web build serves.
+    Asset(WebAsset),
 }
 
 impl AttrValue {
@@ -316,6 +438,14 @@ impl AttrValue {
     /// The flag, or false.
     pub fn as_bool(&self) -> bool {
         matches!(self, AttrValue::Bool(true))
+    }
+
+    /// The file, if it is one.
+    pub fn as_asset(&self) -> Option<&WebAsset> {
+        match self {
+            AttrValue::Asset(a) => Some(a),
+            _ => None,
+        }
     }
 }
 
@@ -358,6 +488,8 @@ pub enum Cursor {
 pub struct Widget {
     /// What it is.
     pub kind: Kind,
+    /// The properties fixed when it is built (`role`, a heading's `level`).
+    pub form: Form,
     /// Style properties in order (later ones win).
     pub style: Vec<Prop<StyleProp>>,
     /// Other attributes.
@@ -379,6 +511,7 @@ impl Widget {
     pub fn new(kind: Kind) -> Widget {
         Widget {
             kind,
+            form: Form::default(),
             style: Vec::new(),
             attrs: Vec::new(),
             handlers: Vec::new(),
@@ -400,8 +533,11 @@ impl Widget {
 
     /// The resolved style now (tracked inside an effect), for native
     /// targets: colors stay theme roles until the scene is collected.
-    pub fn resolve_style(kind: Kind, props: &[Prop<StyleProp>]) -> Style {
+    pub fn resolve_style(kind: Kind, form: Form, props: &[Prop<StyleProp>]) -> Style {
         let mut s = kind.base_style();
+        for p in form.props(kind) {
+            s.apply(p);
+        }
         for p in props {
             s.apply(&p.get());
         }

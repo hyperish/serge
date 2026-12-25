@@ -34,11 +34,12 @@ use hyve::state::{Signal, effect, on_cleanup, untrack};
 use serge_core::css::{STYLESHEET_ID, stylesheet};
 use serge_core::paint::track_frame_sources;
 use serge_core::shape::{
-    ITEM_MARKER, LIST_MARKER, REGION_MARKER, in_template, input_attribute, number_attribute,
-    progress_fill_style, web_in_template,
+    ITEM_MARKER, LIST_MARKER, REGION_MARKER, html_attributes, in_template, input_attribute,
+    number_attribute, progress_fill_style, web_in_template,
 };
 use serge_core::{
-    Attr, AttrValue, Element, Handler, Kind, Node, PaintCtx, Part, Prop, Rect, Site, View, Widget,
+    Attr, AttrValue, Element, Form, Handler, Kind, Node, PaintCtx, Part, Prop, Rect, Shape, Site,
+    View, Widget,
 };
 use serge_style::{Palette, StyleProp, Theme, ThemeColor};
 use wasm_bindgen::JsCast;
@@ -79,13 +80,22 @@ fn install_styles(palette: &Palette) {
 
 struct Ctx {
     doc: Document,
-    /// Templates by place (`Site` address).
-    templates: RefCell<HashMap<usize, web_sys::Element>>,
-    /// What each place's template holds (`Site` address), to check clones.
-    baked: RefCell<HashMap<usize, Rc<Baked>>>,
+    /// Templates by place.
+    templates: RefCell<HashMap<Place, web_sys::Element>>,
+    /// What each place's template holds, to check clones.
+    baked: RefCell<HashMap<Place, Rc<Baked>>>,
     prerendered: RefCell<VecDeque<web_sys::Element>>,
     /// Elements created and cloned (tests).
     counts: std::cell::Cell<(u32, u32)>,
+}
+
+/// A place in the source (`Site` address) and the form of the widget built
+/// there: a `Heading { level: h.level, .. }` in a loop is another element
+/// for another level, so it has a template per level.
+type Place = (usize, Form);
+
+fn place(site: &Site, form: Form) -> Place {
+    (std::ptr::from_ref(site) as usize, form)
 }
 
 /// A mounted UI.
@@ -588,6 +598,18 @@ fn mount_node(
             }
         }
         Node::Widget(w) => mount_widget(cx, *w, parent, before, view),
+        Node::Text(text) => {
+            let node = cx.doc.create_text_node("");
+            insert(parent, &node, before);
+            match text {
+                Prop::Static(t) | Prop::Const(t) => node.set_data(&t),
+                Prop::Dynamic(read) => {
+                    let (v, node) = (view.clone(), node.clone());
+                    effect(move || v.enter(|| node.set_data(&read())));
+                }
+            }
+            on_cleanup(move || node.remove());
+        }
         Node::Region(f) => {
             let (_, end) = markers(cx, parent, before, REGION_MARKER);
             let (cx, v, parent) = (cx.clone(), view.clone(), parent.clone());
@@ -678,16 +700,18 @@ fn listen(
     });
 }
 
-/// A new element for `kind` with its fixed structure ([`Kind::shape`]: tag,
-/// class, fixed attributes and inner elements).
-fn create(cx: &Ctx, kind: Kind) -> web_sys::Element {
+/// A new element with a shape's fixed structure: tag, class, fixed
+/// attributes and inner elements.
+fn create(cx: &Ctx, shape: &Shape) -> web_sys::Element {
     let (c, k) = cx.counts.get();
     cx.counts.set((c + 1, k));
-    let shape = kind.shape();
     let el = cx.doc.create_element(shape.tag).expect("create element");
     let _ = el.set_attribute("class", shape.class);
     for &(name, value) in shape.attrs {
         let _ = el.set_attribute(name, value);
+    }
+    if let Some(role) = shape.role {
+        let _ = el.set_attribute("role", role);
     }
     for inner in shape.inner {
         let i = cx.doc.create_element(inner.tag).expect("create element");
@@ -701,6 +725,8 @@ fn create(cx: &Ctx, kind: Kind) -> web_sys::Element {
 
 /// The parts of a widget's element its shape names.
 struct Parts {
+    kind: Kind,
+    shape: Shape,
     /// The `<input>` holding value and state.
     input: Option<HtmlInputElement>,
     /// Where the text goes.
@@ -726,19 +752,20 @@ fn part(el: &web_sys::Element, p: Part) -> Option<web_sys::Element> {
     }
 }
 
-fn parts(kind: Kind, el: &web_sys::Element) -> Parts {
-    let shape = kind.shape();
+fn parts(kind: Kind, shape: Shape, el: &web_sys::Element) -> Parts {
     Parts {
+        kind,
+        shape,
         input: part(el, shape.input).map(JsCast::unchecked_into),
         text: part(el, shape.text),
         fill: part(el, shape.fill),
     }
 }
 
-/// Whether an element from the server has `kind`'s inner elements.
-fn has_inner(kind: Kind, el: &web_sys::Element) -> bool {
-    let inner = kind.shape().inner;
-    inner
+/// Whether an element from the server has the shape's inner elements.
+fn has_inner(shape: &Shape, el: &web_sys::Element) -> bool {
+    shape
+        .inner
         .iter()
         .enumerate()
         .all(|(i, n)| nth_element(el, i).is_some_and(|c| c.tag_name().eq_ignore_ascii_case(n.tag)))
@@ -776,19 +803,21 @@ struct Baked {
     attrs: Vec<Option<AttrValue>>,
     /// Each `web::` attribute's value, when it is in the template.
     web: Vec<Option<String>>,
+    /// The form of each child that is part of the template.
+    children: Vec<Option<Form>>,
 }
 
 /// Whether `child` is written directly inside the widget at `site` (so it
-/// is part of that place's template).
+/// is part of that place's template, in the form it had there).
 fn inlined(child: &Widget, site: &Site) -> bool {
     child.site.is_some_and(|s| s.is_child_of(site))
 }
 
 /// The template for `w`'s place.
 fn skeleton(cx: &Ctx, w: &Widget, site: &Site) -> web_sys::Element {
-    let el = create(cx, w.kind);
-    let (_, class) = w.kind.html();
-    let parts = parts(w.kind, &el);
+    let shape = w.shape();
+    let el = create(cx, &shape);
+    let parts = parts(w.kind, shape, &el);
     let mut baked = Baked::default();
     if w.style.iter().all(Prop::is_const) {
         let values: Vec<StyleProp> = w.style.iter().map(Prop::get).collect();
@@ -805,23 +834,30 @@ fn skeleton(cx: &Ctx, w: &Widget, site: &Site) -> web_sys::Element {
     for (i, (name, p)) in w.web.iter().enumerate() {
         let v = web_in_template(&w.web, i).then(|| p.get());
         if let Some(v) = &v {
-            set_web(&el, class, name, v);
+            set_web(&el, shape.class, name, v);
         }
         baked.web.push(v);
     }
-    cx.baked
-        .borrow_mut()
-        .insert(std::ptr::from_ref(site) as usize, Rc::new(baked));
+    let content = part(&el, shape.content).unwrap_or_else(|| el.clone());
     for c in &w.children {
+        let mut form = None;
         match c {
             Node::Widget(cw) if inlined(cw, site) => {
-                let _ = el.append_child(&skeleton(cx, cw, cw.site.expect("inlined")));
+                let _ = content.append_child(&skeleton(cx, cw, cw.site.expect("inlined")));
+                form = Some(cw.form);
+            }
+            Node::Text(Prop::Const(text)) => {
+                let _ = content.append_child(&cx.doc.create_text_node(text));
             }
             _ => {
-                let _ = el.append_child(&cx.doc.create_comment(""));
+                let _ = content.append_child(&cx.doc.create_comment(""));
             }
         }
+        baked.children.push(form);
     }
+    cx.baked
+        .borrow_mut()
+        .insert(place(site, w.form), Rc::new(baked));
     el
 }
 
@@ -834,29 +870,29 @@ fn mount_widget(
 ) {
     // Server and client traverse widgets in declaration order. Markers and
     // event handlers are installed by the same path used for a fresh mount.
-    let (tag, class) = w.kind.html();
+    let shape = w.shape();
     let candidate = {
         let mut remaining = cx.prerendered.borrow_mut();
         let index = remaining.iter().position(|el| {
             el.parent_node()
                 .is_some_and(|p| p.is_same_node(Some(parent)))
-                && el.tag_name().eq_ignore_ascii_case(tag)
-                && el.get_attribute("data-serge-node").as_deref() == Some(class)
+                && el.tag_name().eq_ignore_ascii_case(shape.tag)
+                && el.get_attribute("data-serge-node").as_deref() == Some(shape.class)
         });
         index.and_then(|i| remaining.remove(i))
     };
     if let Some(el) = candidate {
-        if has_inner(w.kind, &el) {
+        if has_inner(&shape, &el) {
             let _ = el.remove_attribute("data-serge-node");
-            wire(cx, w, &el, None, view);
+            wire(cx, w, &el, Source::Server, view);
             insert(parent, &el, before);
             return;
         }
         el.remove();
     }
-    let (el, site) = match w.site {
+    let (el, source) = match w.site {
         Some(site) => {
-            let key = std::ptr::from_ref(site) as usize;
+            let key = place(site, w.form);
             let cached = cx.templates.borrow().get(&key).cloned();
             let template = match cached {
                 Some(t) => t,
@@ -872,19 +908,36 @@ fn mount_widget(
                 .unchecked_into();
             let (c, k) = cx.counts.get();
             cx.counts.set((c, k + 1));
-            (el, Some(site))
+            (el, Source::Template(site))
         }
-        None => (create(cx, w.kind), None),
+        None => (create(cx, &shape), Source::New),
     };
-    wire(cx, w, &el, site, view);
+    wire(cx, w, &el, source, view);
     insert(parent, &el, before);
 }
 
-/// Applies `w` to `el`: everything when `site` is `None` (a new element),
-/// or only what its place's template does not hold (a clone).
-fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Site>, view: &View) {
+/// Where the element of a widget came from.
+#[derive(Clone, Copy)]
+enum Source {
+    /// The server's HTML.
+    Server,
+    /// `createElement`.
+    New,
+    /// A clone of its place's template.
+    Template(&'static Site),
+}
+
+/// Applies `w` to `el`: everything on a new element or the server's, or
+/// only what its place's template does not hold on a clone.
+fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, source: Source, view: &View) {
+    let shape = w.shape();
+    let site = match source {
+        Source::Template(site) => Some(site),
+        Source::Server | Source::New => None,
+    };
     let Widget {
         kind,
+        form,
         style,
         attrs,
         handlers,
@@ -893,9 +946,9 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
         children,
         site: _,
     } = w;
-    let (_, class) = kind.html();
+    let class = shape.class;
     let html: HtmlElement = el.clone().unchecked_into();
-    let parts = Rc::new(parts(kind, el));
+    let parts = Rc::new(parts(kind, shape, el));
     let cloned = site.is_some();
 
     // Style and attributes in the order server rendering writes them
@@ -928,12 +981,7 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
     };
     // A clone has its template's values: it applies only those that
     // differ (a generic parameter's `T::X`).
-    let baked = site.and_then(|s| {
-        cx.baked
-            .borrow()
-            .get(&(std::ptr::from_ref(s) as usize))
-            .cloned()
-    });
+    let baked = site.and_then(|s| cx.baked.borrow().get(&place(s, form)).cloned());
     for first in [true, false] {
         let template = if first && cloned {
             baked.as_deref()
@@ -968,6 +1016,21 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
                 let read = read.clone();
                 let view = view.clone();
                 effect(move || view.enter(|| slot.rebuild(read())));
+                continue;
+            }
+            // `open` is where a disclosure starts: one from the server may
+            // have been opened or closed by its reader before this.
+            if a == Attr::Open && matches!(source, Source::Server) {
+                if let Prop::Dynamic(f) = p {
+                    let (v, el, parts) = (view.clone(), el.clone(), parts.clone());
+                    let mut first = true;
+                    effect(move || {
+                        let open = v.enter(|| f());
+                        if !std::mem::replace(&mut first, false) {
+                            set_attr(&el, &parts, a, &open);
+                        }
+                    });
+                }
                 continue;
             }
             let set = {
@@ -1069,23 +1132,42 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
     let e2 = el.clone();
     on_cleanup(move || e2.remove());
 
-    let node: web_sys::Node = el.clone().into();
+    if children.is_empty() {
+        return;
+    }
+    if cfg!(debug_assertions) {
+        for c in &children {
+            if let Node::Widget(c) = c
+                && let Some(problem) = kind.misplaced(c.kind)
+            {
+                serge_core::warn_once(|| problem);
+            }
+        }
+    }
+    let node: web_sys::Node = part(el, shape.content).unwrap_or_else(|| el.clone()).into();
     match site {
         // The template has a node per child: the inlined widget's element,
-        // or an empty comment that the child is mounted before.
+        // a literal's text, or an empty comment that the child is mounted
+        // before.
         Some(site) => {
             let mut slot = node.first_child();
-            for _ in 0..kind.shape().inner.len() {
-                slot = slot.and_then(|n| n.next_sibling());
+            if shape.content == Part::Element {
+                for _ in 0..shape.inner.len() {
+                    slot = slot.and_then(|n| n.next_sibling());
+                }
             }
-            for c in children {
+            for (i, c) in children.into_iter().enumerate() {
                 let here = slot.expect("a template node per child");
                 slot = here.next_sibling();
+                let form = baked.as_ref().and_then(|b| b.children.get(i).copied());
                 match c {
-                    Node::Widget(cw) if inlined(&cw, site) => {
-                        let s = cw.site;
+                    // In another form than the template's (another level of
+                    // heading) it is another element.
+                    Node::Widget(cw) if inlined(&cw, site) && form == Some(Some(cw.form)) => {
+                        let s = Source::Template(cw.site.expect("inlined"));
                         wire(cx, *cw, here.unchecked_ref(), s, view);
                     }
+                    Node::Text(Prop::Const(_)) => {}
                     other => {
                         mount_node(cx, other, &node, Some(&here), view);
                         let _ = node.remove_child(&here);
@@ -1094,9 +1176,25 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, site: Option<&'static Si
             }
         }
         None => {
+            // The parser joins neighbouring texts and drops empty ones, so
+            // the server's cannot be matched to the pieces they came from.
+            if matches!(source, Source::Server) && kind.is_rich() {
+                remove_texts(&node);
+            }
             for c in children {
                 mount_node(cx, c, &node, None, view);
             }
+        }
+    }
+}
+
+/// Removes the texts directly in `node`.
+fn remove_texts(node: &web_sys::Node) {
+    let mut child = node.first_child();
+    while let Some(c) = child {
+        child = c.next_sibling();
+        if c.node_type() == web_sys::Node::TEXT_NODE {
+            let _ = node.remove_child(&c);
         }
     }
 }
@@ -1170,6 +1268,26 @@ fn set_attr(el: &web_sys::Element, parts: &Parts, a: Attr, v: &AttrValue) {
                 let _ = el.set_attribute("disabled", "");
             } else {
                 let _ = el.remove_attribute("disabled");
+            }
+        }
+        _ => {
+            if cfg!(debug_assertions)
+                && let Some(problem) = parts.kind.attribute_problem(&parts.shape, a, v)
+            {
+                serge_core::warn_once(|| problem);
+            }
+            let (target, values) = html_attributes(&parts.shape, a, v);
+            let Some(el) = part(el, target) else { return };
+            for (name, value) in values {
+                match value {
+                    Some(v) if el.get_attribute(name).as_deref() == Some(v.as_str()) => {}
+                    Some(v) => {
+                        let _ = el.set_attribute(name, &v);
+                    }
+                    None => {
+                        let _ = el.remove_attribute(name);
+                    }
+                }
             }
         }
     }

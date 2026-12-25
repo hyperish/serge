@@ -126,6 +126,136 @@ fn wrapped_and_positioned_views_get_the_native_boxes() {
     m.unmount();
 }
 
+#[path = "support/content.rs"]
+mod content;
+
+/// What server rendering writes for `content::Content` (`tests/ssr.rs`).
+const CONTENT: &str = include_str!("fixtures/content.html");
+
+/// The content widgets are the server's bytes when the browser builds them:
+/// the first time (each place makes its template), and again from the
+/// templates, with a heading of another level at the same place.
+#[wasm_bindgen_test]
+fn content_widgets_match_server_html_new_and_cloned() {
+    let expected = parity::without_server_marks(CONTENT);
+    let c = container();
+    let twice = signal(false);
+    let m = mount(&c, Scope::root(), move || {
+        ui! {
+            View {
+                content::Content {}
+                if twice() { content::Content {} }
+            }
+        }
+    });
+    let html = c.first_element_child().unwrap().inner_html();
+    let first = html.strip_suffix("<!--region--><!--/region-->").unwrap();
+    assert_eq!(first, expected);
+    let templates = m.stats().templates;
+    twice.set(true);
+    let html = c.first_element_child().unwrap().inner_html();
+    let second = html
+        .strip_prefix(&format!("{expected}<!--region-->"))
+        .and_then(|h| h.strip_suffix("<!--/region-->"))
+        .unwrap();
+    assert_eq!(second, expected);
+    assert_eq!(m.stats().templates, templates, "the clones made templates");
+    m.unmount();
+    c.remove();
+}
+
+/// Hydration keeps the server's content elements, makes the texts between
+/// them again so that signals reach them, and leaves a disclosure the way
+/// its reader set it.
+#[wasm_bindgen_test]
+fn hydration_adopts_content_and_keeps_an_opened_disclosure() {
+    let c = container();
+    c.set_inner_html(CONTENT);
+    let find = |selector: &str| c.query_selector(selector).unwrap().unwrap();
+    let main = find("main");
+    let code = find("p code");
+    let image = find("img");
+    let details = find("details");
+    details.set_attribute("open", "").unwrap();
+    let open = c.query_selector_all("details").unwrap().item(1).unwrap();
+    let open: DomElement = open.unchecked_into();
+    open.remove_attribute("open").unwrap();
+    let writes = watch_style_writes(&c);
+    let m = hydrate(&c, Scope::root(), || ui! { content::Content {} });
+    let n = writes.call0(&wasm_bindgen::JsValue::NULL).unwrap();
+    assert_eq!(n.as_f64().unwrap(), 0.0, "hydration wrote style attributes");
+    for (selector, before) in [("main", main), ("p code", code), ("img", image)] {
+        assert!(
+            before.is_same_node(Some(find(selector).as_ref())),
+            "{selector} was rebuilt"
+        );
+    }
+    assert!(details.has_attribute("open"), "hydration closed it");
+    assert!(!open.has_attribute("open"), "hydration opened it");
+    details.remove_attribute("open").unwrap();
+    open.set_attribute("open", "").unwrap();
+    assert_eq!(c.inner_html(), parity::without_server_marks(CONTENT));
+    m.unmount();
+    c.remove();
+}
+
+/// Texts among inline widgets, and what is fixed or follows a signal.
+#[wasm_bindgen_test]
+fn mixed_text_and_content_attributes_follow_signals() {
+    let c = container();
+    let n = signal(1);
+    let m = mount(&c, Scope::root(), move || {
+        ui! {
+            Paragraph { "{n()} of " Strong { "{n() + 1}" } if n() > 1 { Span { "!" } } "\n" }
+            Disclosure { summary: "Step {n()}", open: n() > 1, Text { "Body" } }
+            Image { src: WebAsset::new(format!("/{}.png", n())).with_size(4, 2), alt: "Step {n()}", priority: n() > 1 }
+        }
+    });
+    let text = |s: &str| {
+        c.query_selector(s)
+            .unwrap()
+            .unwrap()
+            .text_content()
+            .unwrap()
+    };
+    let attribute = |s: &str, a: &str| c.query_selector(s).unwrap().unwrap().get_attribute(a);
+    assert_eq!(text("p"), "1 of 2\n");
+    assert_eq!(attribute("details", "open"), None);
+    assert_eq!(attribute("img", "src").as_deref(), Some("/1.png"));
+    assert_eq!(attribute("img", "loading").as_deref(), Some("lazy"));
+    n.set(2);
+    assert_eq!(text("p"), "2 of 3!\n");
+    assert_eq!(text("summary"), "Step 2");
+    assert_eq!(attribute("details", "open").as_deref(), Some(""));
+    assert_eq!(attribute("img", "src").as_deref(), Some("/2.png"));
+    assert_eq!(attribute("img", "alt").as_deref(), Some("Step 2"));
+    assert_eq!(attribute("img", "fetchpriority").as_deref(), Some("high"));
+    m.unmount();
+    assert_eq!(c.inner_html(), "");
+    c.remove();
+}
+
+/// The checks of a development build read a property's value where it is
+/// written, not once more.
+#[wasm_bindgen_test]
+fn a_property_is_evaluated_once() {
+    let c = container();
+    let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+    let r = runs.clone();
+    let m = mount(&c, Scope::root(), move || {
+        let r = r.clone();
+        ui! {
+            View { role: Role::Region, label: { r.set(r.get() + 1); String::from("Part") } }
+        }
+    });
+    let part = c.first_element_child().unwrap();
+    assert_eq!(part.get_attribute("aria-label").as_deref(), Some("Part"));
+    assert_eq!(part.tag_name(), "SECTION");
+    assert_eq!(runs.get(), 1);
+    m.unmount();
+    c.remove();
+}
+
 /// What server rendering writes for `parity::Parity` (`tests/ssr.rs`).
 const PARITY: &str = include_str!("fixtures/parity.html");
 
@@ -586,7 +716,7 @@ pub fn Missing() -> Element {
     ui! {
         Stack {
             Text { "Nothing here" }
-            Link { to: "/", "Start" }
+            Link { to: "/", Em { "Start" } " again" }
         }
     }
 }
@@ -607,7 +737,8 @@ fn unknown_addresses_draw_the_not_found_screen() {
     let prevented = record_clicks(&c);
     let _m = mount(&c, app.scope.clone(), move || app.element());
     assert_eq!(texts(&c, ".serge-text"), ["Nothing here"]);
-    find(&c, ".serge-link", "Start").click();
+    // The click lands on a widget inside the link.
+    find(&c, ".serge-link em", "Start").click();
     assert_eq!(prevented.borrow().as_slice(), [true]);
     assert_eq!(texts(&c, ".serge-text"), ["Home"]);
 }

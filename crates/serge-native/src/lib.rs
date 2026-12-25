@@ -301,7 +301,7 @@ impl Ui {
     /// Invalidates viewport resources after the native surface has been released.
     pub fn invalidate_surfaces(&self) {
         let mut tree = self.shared.tree.borrow_mut();
-        tree.walk(tree.root, &mut |_, n| {
+        tree.walk_all(tree.root, &mut |_, n| {
             if let Some(slot) = &n.viewport {
                 slot.invalidate()
             }
@@ -434,6 +434,12 @@ impl Ui {
                     v.run(|| f());
                 }
             }
+            Some(Kind::Disclosure) if !disabled => {
+                if let Some(n) = self.shared.tree.borrow_mut().node_mut(id) {
+                    let open = n.flag(Attr::Open);
+                    n.set_attr(Attr::Open, AttrValue::Bool(!open));
+                }
+            }
             Some(Kind::Checkbox) if !disabled => {
                 if let Some((Handler::ChangedBool(f), v)) =
                     self.handler(id, |h| matches!(h, Handler::ChangedBool(_)))
@@ -497,7 +503,10 @@ impl Ui {
                         }
                     }
                     (Some(Kind::Input), Key::Space) => self.text_input(" "),
-                    (Some(Kind::Button | Kind::Checkbox), Key::Space | Key::Enter)
+                    (
+                        Some(Kind::Button | Kind::Checkbox | Kind::Disclosure),
+                        Key::Space | Key::Enter,
+                    )
                     | (Some(Kind::Link), Key::Enter) => self.activate(id),
                     (Some(Kind::Slider), Key::Step(up)) => self.set_slider(id, |n, step| {
                         n.num(Attr::Value, n.num(Attr::Min, 0.0)) + if up { step } else { -step }
@@ -614,7 +623,7 @@ impl Ui {
                     _ => n.text().to_owned(),
                 };
                 if !text.is_empty() || matches!(k, Kind::Input) {
-                    out.push((k, text, n.rect.offset(0.0, dy)));
+                    out.push((k, text, n.target().offset(0.0, dy)));
                 }
             }
         });

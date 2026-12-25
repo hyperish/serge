@@ -1,0 +1,5 @@
+error: this crate has no file `web/img/none.png`
+ --> tests/ui/missing_web_asset.rs:4:43
+  |
+4 |     let _ = ui! { Image { src: web_asset!("img/none.png"), alt: "None" } };
+  |                                           ^^^^^^^^^^^^^^

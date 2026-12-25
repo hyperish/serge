@@ -1,0 +1,29 @@
+error[E0277]: `Heading` needs the property `level`
+ --> tests/ui/heading_without_level.rs:4:19
+  |
+4 |     let _ = ui! { Heading { "Install" } };
+  |                   ^^^^^^^ add `level` (1 to 6) to this `Heading { .. }`
+  |
+  = help: the trait `serge::widgets::HeadingNeedsLevel` is not implemented for `serge::__private::Unset`
+help: the trait `serge::__private::Build` is conditionally implemented for `serge::widgets::Heading<L>`
+ --> $WORKSPACE/crates/serge-core/src/widgets/content.rs
+  |
+  |           impl<$($p: $needs),+> Build for $name<$($p),+> {
+  |           ^^^^^^^^^^^------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                      |
+  |                      unsatisfied requirement introduced here: `serge::__private::Unset: serge::widgets::HeadingNeedsLevel`
+...
+  | / required! {
+  | |     /// A title: `Heading { level: 2, anchor: "install", "Install" }`.
+  | |     Heading => Heading,
+  | |     L: HeadingNeedsLevel(
+... |
+  | | }
+  | |_- in this macro invocation
+  = note: required for `serge::widgets::Heading` to implement `serge::__private::Build`
+note: required by a bound in `serge::__private::element`
+ --> $WORKSPACE/crates/serge-core/src/builder.rs
+  |
+  | pub fn element<B: Build, F: FnOnce() -> B + Clone + 'static>(f: F) -> Element {
+  |                   ^^^^^ required by this bound in `element`
+  = note: this error originates in the macro `required` (in Nightly builds, run with -Z macro-backtrace for more info)

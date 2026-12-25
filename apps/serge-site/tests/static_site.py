@@ -232,6 +232,39 @@ def chrome(driver, base, search_html):
         assert js("return window.stillHere === undefined"), "a static link did not load the page"
         assert js("return location.pathname") == "/docs"
 
+        # The first Tab shows the link past the navigation; Enter follows it.
+        def keys(*values):
+            down = [{"type": t, "value": v} for v in values for t in ("keyDown", "keyUp")]
+            post("/actions", {"actions": [{"type": "key", "id": "keyboard", "actions": down}]})
+
+        skip = "return (e => [e.textContent, e.getBoundingClientRect().width])(document.querySelector('a.serge-skip-link'))"
+        post("/url", {"url": base + "/docs/routing"})
+        assert js(skip) == ["Skip to content", 1], js(skip)
+        keys("\ue004")
+        assert js("return document.activeElement.textContent") == "Skip to content"
+        assert js(skip)[1] > 50, js(skip)
+        keys("\ue007")
+        until(lambda: js("return location.hash") == "#content", "the skip link's target")
+
+        # The image is there at its own shape, and nothing moved for it.
+        until(lambda: js("return document.querySelector('img').complete"), "the image")
+        size = js("const i = document.querySelector('img'); return [i.naturalWidth, i.clientWidth / i.clientHeight]")
+        assert size[0] > 0 and abs(size[1] - 4) < 0.05, size
+        moved = js("""return new Promise(done => {
+            let sum = 0;
+            new PerformanceObserver(l => l.getEntries().forEach(e => { sum += e.value; }))
+                .observe({type: 'layout-shift', buffered: true});
+            setTimeout(() => done(sum), 200);
+        })""")
+        assert moved == 0, f"the page moved while it loaded: {moved}"
+
+        # A disclosure opens with no script of the app.
+        post("/url", {"url": base + "/docs/install"})
+        shown = "return document.querySelector('details p').checkVisibility()"
+        assert js(shown) is False
+        post(element("//summary[normalize-space(.)='On Linux']") + "/click", {})
+        assert js(shown) is True
+
         # The hydrated page: capture a server node before the wasm runs.
         post("/goog/cdp/execute", {"cmd": "Page.addScriptToEvaluateOnNewDocument", "params": {
             "source": """new MutationObserver((_, obs) => {
@@ -259,7 +292,7 @@ def chrome(driver, base, search_html):
 
         post("/url", {"url": base + "/nope"})
         assert title() == "Not found · Serge site", title()
-        element("//div[@class='serge-text' and normalize-space(.)='This page is not here']")
+        element("//main[@id='content']/h1[normalize-space(.)='This page is not here']")
 
         logs = post("/se/log", {"type": "browser"})
         bad = [e["message"] for e in logs if e["level"] == "SEVERE" and "/nope" not in e["message"]]

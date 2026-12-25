@@ -71,8 +71,8 @@
     - 제네릭 컴포넌트 안의 `T::X`는 단형화마다 값이 다를 수 있는데 템플릿은 자리마다 하나이므로 굽지 않아야 합니다. 매크로가 이것을 가려내는 방법은 구현 때 정합니다.
       - **구현 (제안, 2026-12-14)**: 매크로는 `T`가 제네릭 인자인지 알 수 없어(타입은 매크로 뒤에 정해짐) `T::X`도 굽습니다. 대신 웹 타깃이 템플릿을 만들 때 구운 값을 자리마다 기억하고, 복제본마다 그 값과 자기 값을 비교해 다른 것만 적용합니다(`crates/serge-web-dom/src/lib.rs`의 `Baked`). 비교는 DOM 작업 없이 값끼리 하므로 싸고, 단형화가 달라도 위젯마다 맞는 값이 나옵니다. `Self::X`, `<T as Tr>::X`, 제네릭 인자가 붙은 경로(`Foo::<T>::X`)는 매크로가 알아보므로 굽지 않습니다.
     - 호출(`ThemeColor::Primary.with_alpha(0.1)`)은 "그 밖의 식"이라 굽지 않습니다. 자주 쓰는 옅은 색은 `const TINT: StyleColor = ThemeColor::Primary.with_alpha(0.1);`처럼 항목으로 두고, `background: theme::TINT`처럼 여러 마디 경로로 쓰면 템플릿에 들어갑니다. 한 마디(`background: TINT`)로 쓰면 지금처럼 복제본마다 적용합니다.
-    - 매크로 호출 `asset!(..)`은 컴파일 때 정해지는 값이므로 고정 값으로 다루고 굽습니다(아래 "콘텐츠 위젯과 head". 매크로의 이름은 `04-open-questions.md` #7).
-    - **지금 코드 (M2, 2026-12-14)**: 리터럴과 여러 마디 경로를 굽고(`Const`, `crates/serge-macros/src/ui.rs`의 `is_item_path`), 한 마디 경로와 필드 접근은 복제본마다 적용합니다(`Lit`). `native::cursor`는 둘 다 받습니다. 매크로 호출(`asset!` 포함)은 아직 다시 평가하는 식입니다(M3에서 `asset!`과 함께 바꿈).
+    - 매크로 호출 `web_asset!(..)`은 컴파일 때 정해지는 값이므로 고정 값으로 다루고 굽습니다(아래 "콘텐츠 위젯과 head"). 표준 매크로 `include_str!`·`concat!`·`env!`도 같습니다(제안, 2026-12-25).
+    - **지금 코드 (M2, 2026-12-14)**: 리터럴과 여러 마디 경로를 굽고(`Const`, `crates/serge-macros/src/ui.rs`의 `is_item_path`), 한 마디 경로와 필드 접근은 복제본마다 적용합니다(`Lit`). `native::cursor`는 둘 다 받습니다. 위 네 매크로의 호출도 M3(2026-12-25)부터 고정 값으로 굽습니다(`is_compile_time_macro`).
 - **정렬 값**: `align`·`justify`는 `Align::Center`처럼 씁니다. prelude는 문서 예시의 `v_stack`·`h_stack`만 소문자 상수로 내보냅니다(`start`·`end` 같은 소문자 상수는 그 prelude를 쓰는 파일의 `let start = ..`를 상수 패턴으로 바꿔 버림).
 - **사용자 컴포넌트**: `#[component]`는 함수를 그대로 두고 같은 이름의 타입 상태(typestate) 빌더를 만듭니다. 필수 프로퍼티·이벤트가 빠지면 그 이름을 적은 컴파일 오류입니다. 컴포넌트 호출은 영역이라 프로퍼티 식이 읽은 시그널이 바뀌면 다시 만들어지고(지역 상태는 사라짐), 본문은 추적하지 않습니다.
 - **키 있는 목록**: 같은 키의 항목은 값이 같으면 뷰를 유지한 채 옮기고, 값이 바뀌면 그 항목만 다시 만듭니다(항목 타입은 `Clone + PartialEq`). 같은 키가 두 번 나오면 서로 다른 항목으로 다룹니다.
@@ -111,7 +111,7 @@
 
 ### 콘텐츠 위젯과 head (제안, 2026-12-08)
 
-hyperish.co를 serge로 만들려고 더할 위젯과 페이지 head의 `ui!` 모양입니다. 모두 목표 설계이며 아직 구현하지 않았습니다([`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)의 M1·M3·M4). 이름과 프로퍼티는 구현하며 바뀔 수 있습니다. 예시의 `asset!`은 hyve의 `asset!`과 이름이 겹쳐, 이름과 경로 규칙을 `04-open-questions.md` #7에서 정합니다.
+hyperish.co를 serge로 만들려고 더할 위젯과 페이지 head의 `ui!` 모양입니다([`05-implementation-plan.md` §5](05-implementation-plan.md#polish-site)의 M1·M3·M4). 웹 에셋 매크로의 이름은 `web_asset!`입니다(확정, 2026-12-25, `04-open-questions.md` #7). 서식 있는 글의 위젯 이름과 아래의 "만들 때 고정하는 프로퍼티"는 M3을 시작하며 정했습니다(제안, 2026-12-25).
 
 새 위젯은 웹과 SSR에서 완전하고, 네이티브에서는 1단계까지 갑니다. 1단계는 그려지고 AccessKit 역할이 있는 수준이며, 완전한 네이티브 구현은 채팅·모바일 단계에서 합니다. 같은 `ui!` 트리가 모든 타깃에서 돈다는 단일 UI 문법 원칙(`02-architecture.md` §2 "단일 반응성 및 UI 문법")의 예외는 `Prose` 하나입니다(아래).
 
@@ -124,62 +124,88 @@ pub fn InstallPage() -> Element {
             description: "Install the hyve CLI and create your first app.",
             og_image: "/og/docs.png",
         }
-        View { role: Role::Main, label: "Install",
+        SkipLink { to: "#content", "Skip to content" }
+        View { role: Role::Main, web::id: "content", gap: 16px,
             Heading { level: 1, anchor: "install", "Install hyve" }
-            Text { variant: TextVariant::Lead, "One command installs the CLI." }
-            Image {
-                src: asset!("img/first-run.png"),
-                alt: "The hyve dev screen after the first run",
-                loading: Loading::Lazy,
+            Paragraph { variant: TextVariant::Lead, "One command installs the CLI." }
+            Paragraph {
+                "Run " Code { "hyve dev" } " and open the page, or read the "
+                Link { to: "/docs/routing", "routing guide" } "."
             }
-            Table {
+            CodeBlock { lang: "sh", "cargo install hyve" }
+            List { ordered: true,
+                ListItem { "Create a project." }
+                ListItem { "Start " Code { "hyve dev" } "." }
+            }
+            Image {
+                src: web_asset!("img/first-run.png"),
+                alt: "The hyve dev screen after the first run",
+            }
+            Table { label: "Flags",
                 TableHead { TableRow { TableCell { header: true, "Flag" } TableCell { header: true, "Meaning" } } }
                 TableBody {
                     for flag in flags() { key: flag.name,
-                        TableRow { TableCell { "{flag.name}" } TableCell { "{flag.doc}" } }
+                        TableRow { TableCell { header: CellHeader::Row, "{flag.name}" } TableCell { "{flag.doc}" } }
                     }
                 }
             }
             Disclosure { summary: "Other platforms",
-                Text { "Steps for Linux and Windows." }
+                Paragraph { "Steps for Linux and Windows." }
             }
         }
     }
 }
 ```
 
+- **만들 때 고정하는 프로퍼티 (제안, 2026-12-25)**: `role`, `Heading`의 `level`, `variant`, `List`의 `ordered`, `TableCell`의 `header`는 HTML 요소나 클래스를 고르므로, 위젯을 만들 때 한 번 정하고 시그널을 따르지 않습니다.
+  - 리터럴, 경로, 필드 접근만 받습니다(`level: 2`, `level: depth`, `role: Role::Main`). 그 밖의 식(`level: depth + 1`, `level: level()`)은 조용히 한 번만 읽지 않고 컴파일 오류이며, `ui!` 앞의 `let`으로 옮기라고 알려 줍니다. `native::cursor`와 같은 규칙입니다.
+  - 상태에 따라 바꾸려면 `if`로 두 위젯을 씁니다.
+  - 같은 자리에서 값이 다른 위젯이 나올 수 있으므로(`for`의 항목마다 다른 `level`), 웹 타깃은 템플릿을 자리와 이 값들의 짝마다 하나씩 둡니다.
 - **접근성 이름과 역할**: 모든 위젯이 공통 프로퍼티 `label`(접근성 이름)과 `role`을 받습니다.
   - `role`은 `Role::Main`, `Navigation`, `Banner`, `ContentInfo`, `Complementary`, `Region`, `Article`, `List`, `ListItem`, `Status`, `Alert` 중 하나입니다.
-  - 웹과 SSR은 역할에 맞는 요소를 고르고(`Role::Main`은 `<main>`, `Role::Navigation`은 `<nav>`), 맞는 요소가 없으면 `role` 속성을 씁니다. `label`은 그 요소의 역할이 이름을 허용할 때 `aria-label`이 됩니다. `role` 없는 `View`·`Stack`·`Card`·`Text`·`ProgressBar`와 뷰포트를 달지 않은 `Canvas`는 웹에서 역할 없는 `<div>`(ARIA의 `generic`)이고(`crates/serge-core/src/element.rs:126-129`, `:134-135`), `generic`은 이름을 가질 수 없습니다(WAI-ARIA 1.2 §5.2.8.6). 그래서 이때 웹은 `aria-label`을 쓰지 않고 개발 빌드가 한 번 경고하므로, 이름이 필요한 묶음에는 `role`(`Role::Region` 등)을 함께 적습니다. 뷰포트를 단 `Canvas`는 렌더러가 `role="img"`를 붙이므로 여기에 들지 않습니다(아래 "지금"). 네이티브는 AccessKit의 역할과 이름(`set_label`)으로 넘깁니다.
+  - 웹과 SSR은 `View`·`Stack`·`Card`에 역할에 맞는 요소를 씁니다: `<main>`, `<nav>`, `<header>`, `<footer>`, `<aside>`, `<section>`, `<article>`. `List`·`ListItem`·`Status`·`Alert`와 다른 위젯에 준 역할은 `role` 속성으로 씁니다. 목록에 `<ul>`을 쓰지 않는 것은 점과 들여쓰기가 따라오기 때문이고, 글머리가 있는 목록은 `List` 위젯입니다.
+  - `label`은 그 요소의 역할이 이름을 허용할 때 `aria-label`이 됩니다. `role` 없는 `View`·`Stack`·`Card`·`Text`·`ProgressBar`와 뷰포트를 달지 않은 `Canvas`는 웹에서 역할 없는 `<div>`(ARIA의 `generic`)이고, `generic`은 이름을 가질 수 없습니다(WAI-ARIA 1.2 §5.2.8.6). `Paragraph`·`Strong`·`Em`·`Code`·`Span`·`CodeBlock`도 이름을 가질 수 없습니다. 이때 웹은 `aria-label`을 쓰지 않고 경고하므로, 이름이 필요한 묶음에는 `role`(`Role::Region` 등)을 함께 적습니다. 뷰포트를 단 `Canvas`는 렌더러가 `role="img"`를 붙이므로 여기에 들지 않습니다. `Checkbox`의 이름은 안쪽 `<input>`에, `Table`의 이름은 안쪽 `<table>`에 씁니다.
+  - 네이티브는 AccessKit의 역할과 이름(`set_label`)으로 넘깁니다. `Status`와 `Alert`는 live 영역입니다.
   - `web::aria_label`·`web::role`은 HTML 속성을 그대로 쓰는 탈출구로 남습니다. 같은 위젯에 둘 다 쓰면 웹에서는 `web::` 값이 이기고, 네이티브는 `label`·`role`만 읽습니다.
-  - 본문으로 건너뛰는 링크 도우미도 둡니다.
-  - 지금: 위젯에 이름과 역할을 주는 공통 프로퍼티는 없고, 앱이 정하는 길은 웹의 `web::aria_label`·`web::role`입니다(`crates/serge-core/src/target_attrs.rs:24-31`). SSR은 허용한 `web::` 속성만 쓰고 DOM은 모두 씁니다(`crates/serge-web-ssr/src/render.rs:169-178`, `crates/serge-web-dom/src/lib.rs:557-563`). 예외는 외부 뷰포트의 `label`입니다. 뷰포트를 단 `Canvas`에 웹과 SSR은 `role="img"`와 그 값의 `aria-label`을 쓰고(`crates/serge-web-dom/src/viewport.rs:38-40`, `crates/serge-web-ssr/src/render.rs:103-104`), 네이티브는 AccessKit 이름으로 씁니다. 네이티브의 역할은 위젯 종류로 정해지고(`crates/serge-native/src/accessibility.rs:17-30`), 이름은 위젯의 글자(`Text`의 글자는 이름이 아니라 값), 뷰포트의 `label`, 루트 창의 제목에서 옵니다(같은 파일 32-38, 54-63).
+- **`SkipLink`**: `SkipLink { to: "#content", "Skip to content" }`는 키보드 포커스를 받을 때만 보이는, 본문으로 건너뛰는 링크입니다. `to`는 본문의 `web::id`입니다. 네이티브 창은 이것을 그리지 않습니다(화면 읽기 프로그램이 랜드마크로 건너뜀).
 - **`Heading`**: `Heading { level: 2, anchor: "install", "Install" }`.
-  - `level`은 1~6이고 `<h1>`~`<h6>`이 됩니다. 크기·굵기·줄 높이는 글자 스케일 토큰에서 옵니다.
-  - `Text`처럼 위치 텍스트 리프를 받는 내장 텍스트 위젯입니다(위 "프로퍼티가 아닌 인자").
+  - `level`은 1~6이고 `<h1>`~`<h6>`이 됩니다. 빠지면 그 이름을 적은 컴파일 오류입니다. 범위를 벗어난 수는 가까운 끝으로 맞추고 경고합니다. 크기·굵기·줄 높이는 글자 스케일 토큰에서 옵니다.
   - `anchor`를 주면 그 값이 `id`가 되어 `#install`로 링크할 수 있습니다. 앵커 id에는 한글을 써도 됩니다. URL 경로는 ASCII만 씁니다(`04-open-questions.md` #5).
   - 네이티브 1단계: AccessKit `Heading`과 그 수준.
-- **`Text`의 `variant`**: `Text { variant: TextVariant::Lead, ".." }`. `Lead`, `Body`(기본), `Small`, `Caption`이 글자 스케일 토큰으로 갑니다. 지금 `Text`는 flex `<div>` 하나이고(`crates/serge-core/src/element.rs:129`), 제목은 `font_size`로 흉내 냅니다.
-- **서식 있는 텍스트**: 문단 안의 strong·em·code·링크, 목록, 코드 블록을 담는 위젯입니다. 이름과 프로퍼티는 M3에서 정합니다.
-  - 웹과 SSR은 `<p>` 안의 `<strong>`·`<em>`·`<code>`·`<a>`, 목록, `<pre><code>`를 냅니다. 링크의 `href`와 클릭은 `Link`와 같은 규칙을 따릅니다(`03-adapters-and-pipeline.md` §1.1의 링크 대상과 링크 활성화).
-  - 네이티브 1단계: 문단 하나를 한 스타일로 그리고(문단 안의 서식은 그리지 않음), 링크는 AccessKit의 링크로 노출합니다. parley의 범위별 스타일과 링크 hit-test는 채팅·모바일 단계입니다. 그래서 `04-open-questions.md` "`Prose`"의 끝나는 조건(네이티브의 문단 안 서식, 링크 hit-test, 표의 grid)은 이것으로 채워지지 않습니다.
-- **`Image`**: `Image { src: asset!(..), alt: "..", fit: Fit::Cover, loading: Loading::Lazy, priority: true }`.
-  - `alt`는 필수이고, 빠지면 그 이름을 적은 컴파일 오류입니다. 장식 이미지는 `alt: ""`로 적습니다.
-  - `width`·`height`는 `asset!`이 컴파일 때 읽은 고유 크기이고, 프로퍼티로 적으면 그 값을 씁니다.
-  - `fit`은 `Fit::Cover`·`Fit::Contain`, `loading`은 `Loading::Lazy`(기본)·`Loading::Eager`입니다. `priority: true`는 화면 첫머리의 가장 큰 이미지에 쓰며, 바로 불러오고 `fetchpriority="high"`를 붙입니다.
+- **`variant`**: `Text`와 `Paragraph`가 받습니다. `TextVariant::Lead`, `Body`(기본), `Small`, `Caption`이 글자 스케일 토큰으로 갑니다. 값은 클래스 규칙이라, 같은 위젯에 쓴 `font_size` 같은 프로퍼티가 이깁니다.
+- **줄 높이 (제안, 2026-12-25)**: 공통 스타일 프로퍼티 `line_height`(글자 크기의 배수)를 더합니다. 위젯의 기본은 지금처럼 1.25이고, `Paragraph`와 `ListItem`은 1.6입니다. 웹과 네이티브가 같은 값을 씁니다.
+- **서식 있는 글 (제안, 2026-12-25)**: `Paragraph`(`<p>`), `List { ordered }`(`<ul>`·`<ol>`)와 `ListItem`(`<li>`), `CodeBlock { lang }`(`<pre><code class="language-…">`), 그리고 문장 안에 쓰는 `Strong`, `Em`, `Code`, `Span`, `Link`입니다. `Span`은 `if`·`for` 안의 글자나 색처럼 요소가 필요하지만 뜻은 없을 때 씁니다.
+  - **글자와 위젯을 섞기**: `Paragraph`·`Heading`·`ListItem`·`TableCell`·`Strong`·`Em`·`Code`·`Span`·`Link`는 위치 텍스트를 여러 번, 문장 안에 쓰는 위젯과 섞어 받고, 적은 순서대로 냅니다. 글자 사이의 공백은 적은 그대로입니다(`"Run " Code { ".." } "."`). 위치 텍스트 하나뿐이면 지금의 `Text`와 같은 길을 가므로 비용도 같습니다.
+  - `ListItem`과 `TableCell`은 다른 위젯(안쪽 `List`, `Image` 등)도 받습니다. `<p>`와 제목, 문장 안의 위젯에 블록 위젯을 넣으면 HTML 파서가 요소를 갈라놓으므로 경고합니다. 표의 부분을 잘못 겹쳐도(`TableHead`·`TableBody` 없이 `TableRow`) 같습니다.
+  - `CodeBlock`은 위치 텍스트나 `code: include_str!("../examples/app.rs")`를 받고, 줄을 바꾸지 않고 가로로 스크롤합니다. 하이라이팅은 M4의 `serge-content`가 합니다.
+  - 링크의 `href`와 클릭은 `Link`와 같은 규칙을 따릅니다(`03-adapters-and-pipeline.md` §1.1의 링크 대상과 링크 활성화).
+  - 네이티브 1단계: 이어진 글자와 문장 안의 위젯을 한 스타일의 글로 그리고(문단 안의 서식은 그리지 않음), 링크는 AccessKit의 링크로 노출하며 Tab과 Enter로도 엽니다. 글자 없이 홀로 있는 링크는 지금의 `Link`처럼 누를 수 있습니다. 이미지나 카드를 감싼 링크는 그 안의 글(이미지는 `alt`)로 그립니다. parley의 범위별 스타일과 문단 속 링크의 hit-test는 채팅·모바일 단계입니다. 그래서 `04-open-questions.md` "`Prose`"의 끝나는 조건(네이티브의 문단 안 서식, 링크 hit-test, 표의 grid)은 이것으로 채워지지 않습니다.
+- **`Image`**: `Image { src: web_asset!(..), alt: "..", fit: Fit::Cover, loading: Loading::Lazy, priority: true }`.
+  - `src`와 `alt`는 필수이고, 빠지면 그 이름을 적은 컴파일 오류입니다. 장식 이미지는 `alt: ""`로 적습니다.
+  - 고유 크기는 `web_asset!`이 컴파일 때 읽어 HTML의 `width`·`height` 속성이 되고, 화면 크기는 공통 프로퍼티 `width`·`height`로 바꿉니다. 부모보다 넓어지지 않고, 비율을 지킵니다. `src`에는 URL 문자열도 쓸 수 있고(`public/`의 파일, 다른 출처), 이때는 `WebAsset::new("/og.png").with_size(1200, 630)`으로 크기를 줍니다. 크기를 모르면 그림이 늦게 오며 화면이 밀리므로 경고합니다.
+  - `fit`은 `Fit::Fill`(기본)·`Fit::Cover`·`Fit::Contain`, `loading`은 `Loading::Lazy`(기본)·`Loading::Eager`입니다. `priority: true`는 화면 첫머리의 가장 큰 이미지에 쓰며, 바로 불러오고 `fetchpriority="high"`를 붙입니다.
   - 웹과 SSR: `<img src width height alt loading decoding="async">`. 테마를 따라야 하는 도표는 인라인 SVG나 라이트·다크 두 벌로 둡니다.
-  - 네이티브 1단계: 고유 크기의 자리 상자를 그리고, `alt`를 AccessKit `Image`의 이름으로 붙입니다.
-  - 지금: 이미지 위젯도 네이티브 이미지 프리미티브도 없습니다(`crates/serge-core/src/element.rs:97-120`, `crates/serge-core/src/paint.rs:269-330`).
-- **`asset!`**: `asset!("img/hero.png")`는 앱의 `web/` 아래 파일을 가리키고, 프로덕션의 해시 URL과 고유 크기를 줍니다. 크기는 컴파일 때 파일 헤더에서 읽고, 없는 파일은 컴파일 오류입니다. `ui!`는 이것을 고정 값으로 다룹니다(위 "여러 마디 경로"). 이 이름과 `web/` 기준 경로는 `04-open-questions.md` #7이 정할 때까지의 자리표시자입니다.
-  - 해시 URL을 컴파일 때 정할 수 있는 것은 빌더가 고쳐 쓰지 않는 파일(이미지 등)뿐이고, 이 매크로는 그런 파일에만 씁니다. 빌더는 CSS·JS·매니페스트 안의 참조를 해시 URL로 바꾼 뒤 그 바이트로 해시를 내므로(`crates/serge-web-dev/src/production.rs:176-185`), 그런 파일의 해시는 컴파일 때 알 수 없습니다.
-  - 지금: serge에는 없습니다. hyve에는 선언 패키지의 파일을 바이트로 넣는 `hyve::asset!`이 있고(hyve `crates/hyve/src/lib.rs:69-76`, `hyve::prelude`), 이름이 겹치므로 둘의 관계를 `04-open-questions.md` #7에서 정합니다.
-- **`Table`**: `Table`·`TableHead`·`TableBody`·`TableRow`·`TableCell { header }`(위 예시). `TableCell`은 `Text`처럼 위치 텍스트 리프를 받는 내장 위젯이고, 링크나 코드를 담을 때는 위치 텍스트 대신 자식 블록을 받습니다.
-  - 웹과 SSR은 `<table>`·`<thead>`·`<tbody>`·`<tr>`·`<th scope="col">`·`<td>`이고, 좁은 화면에서는 가로로 스크롤하는 감싸개 안에 넣어 페이지 폭을 넘지 않습니다.
-  - 네이티브 1단계: 행마다 flex 행으로 그리며, 열이 행 사이에 맞지 않을 수 있습니다. AccessKit의 표 역할을 붙입니다.
+  - 네이티브 1단계: 고유 크기의 자리 상자를 그리고, `alt`를 AccessKit `Image`의 이름으로 붙입니다. `alt: ""`인 이미지는 AccessKit 트리에서 숨깁니다.
+- **`web_asset!`** (이름과 `web/` 기준 경로는 확정, 2026-12-25): `web_asset!("img/hero.png")`는 그 크레이트의 `web/` 아래 파일을 가리키는 `WebAsset`입니다. 프로덕션의 해시 URL(`/assets/<sha256>/hero.png`)과, 이미지면 고유 크기를 가집니다. 문자열을 받는 자리(`og_image`, `Link`의 `to`)에 쓰면 URL이 됩니다.
+  - 없는 파일, `web/` 밖을 가리키는 경로, 크기를 읽을 수 없는 이미지는 컴파일 오류입니다. 파일이 바뀌면 그 코드를 다시 컴파일하고, 파일의 바이트는 바이너리에 들어가지 않습니다. `ui!`는 이것을 고정 값으로 다룹니다(위 "여러 마디 경로").
+  - 빌더가 고쳐 쓰지 않는 파일에만 씁니다. 빌더는 CSS·JS·매니페스트 안의 참조를 해시 URL로 바꾼 뒤 그 바이트로 해시를 내므로(`crates/serge-web-dev/src/production.rs`의 `Assets::write`), 그런 파일과 HTML은 컴파일 오류입니다. 에셋 URL의 이름은 ASCII 글자·숫자와 `._~-`여야 합니다.
+  - 빌더는 앱의 `web/`만 싣습니다. 다른 크레이트의 `web/`를 가리키면 그 파일이 번들에 없으므로, 프로덕션 빌드는 export한 페이지와 wasm에 있는 `/assets/<sha256>/…` 가운데 번들에 없는 것을 찾아 실패합니다.
+  - 개발 서버는 같은 URL을 `web/`의 파일로 풉니다. 이름이 같고 해시가 맞는 파일을 냅니다.
+  - `hyve::asset!`은 선언 패키지의 파일을 바이트로 넣는 다른 매크로입니다.
+- **`Table`**: `Table`·`TableHead`·`TableBody`·`TableRow`·`TableCell { header }`(위 예시).
+  - `header: true`나 `CellHeader::Column`은 `<th scope="col">`, `CellHeader::Row`는 `<th scope="row">`, 없으면 `<td>`입니다.
+  - 웹과 SSR은 `<table>`·`<thead>`·`<tbody>`·`<tr>`이고, 좁은 화면에서는 가로로 스크롤하는 감싸개 안에 넣어 페이지 폭을 넘지 않습니다. 감싸개와 `CodeBlock`의 `<pre>`는 키보드로 스크롤할 수 있게 `tabindex="0"`입니다.
+  - 네이티브 1단계: 행마다 같은 폭의 칸을 나눈 flex 행으로 그리고, AccessKit의 표 역할을 붙입니다. 내용에 맞춘 열 폭은 taffy grid와 함께 옵니다.
   - `Row`라는 이름은 플랫폼 위젯의 정적 `ui!`가 이미 레이아웃으로 쓰므로(`crates/serge-widget-codegen/src/parse.rs:210`) 표에는 쓰지 않습니다.
-- **`Disclosure`**: `Disclosure { summary: "..", open: false, Text { ".." } }`. `summary`는 늘 보이는 머리글이고, 자식 블록은 펼쳤을 때 보이는 내용이며, `open`은 처음 상태입니다(기본 `false`).
+- **`Disclosure`**: `Disclosure { summary: "..", open: false, Paragraph { ".." } }`. `summary`는 늘 보이는 머리글이고(빠지면 컴파일 오류), 자식 블록은 펼쳤을 때 보이는 내용입니다.
+  - `open`은 처음 상태입니다(기본 `false`). 시그널을 읽는 식이면 그 시그널이 바뀔 때 다시 맞춥니다. 하이드레이션은 `open`을 다시 쓰지 않으므로, 그 전에 사용자가 연 것은 열린 채로 남습니다.
   - 웹과 SSR은 `<details>`/`<summary>`라 JS 없이도 열고 닫힙니다. 좁은 화면의 헤더 메뉴와 문서 사이드바에 씁니다.
-  - 네이티브 1단계: 머리글을 누르면 접히고 펼쳐지는 컨테이너.
+  - 네이티브 1단계: 머리글을 누르거나 Enter·Space로 접고 펼치는 컨테이너. 접을 때 안쪽에 있던 포커스는 머리글로 옮깁니다.
+- **지금 코드 (M3, 2026-12-25)**: 이 절에서 `Prose`를 뺀 위젯과 `web_asset!`을 구현했습니다(공개 전).
+  - 위젯의 `ui!` 모양은 `crates/serge-core/src/widgets/content.rs`, 만들 때 고정하는 값은 `form.rs`의 `Form`, HTML 요소·속성·이름의 자리는 `shape.rs`의 표 하나입니다. SSR과 DOM이 그 표를 함께 읽어 같은 바이트를 냅니다(`crates/serge/tests/fixtures/content.html`을 두 쪽이 검사).
+  - 경고는 같은 글을 한 번만 냅니다. SSR과 빌드는 표준 오류에, 브라우저는 디버그 빌드의 콘솔에 씁니다. 릴리스 wasm에는 경고의 글이 들어가지 않습니다.
+  - 네이티브의 그리기와 AccessKit 트리는 `crates/serge/tests/content.rs`가 검사합니다. 사이트 fixture(`apps/serge-site`)의 문서 페이지는 이 위젯으로 쓰고, JS를 끈 Chrome에서 라이트·다크와 375px을 봅니다.
+  - `web_asset!`은 EXIF로 돌려진 JPEG의 너비와 높이를 바꿔 읽습니다(브라우저가 그리는 모양). `ico`와 글꼴·PDF 같은 파일은 크기 없이 URL만 가집니다.
 - **`Prose`**: `Prose { doc: page.body }`. 빌드 때만 도는 `serge-content`(네이티브 전용 크레이트, wasm에 들어가지 않음)가 Markdown과 TOML front matter로 만든 타입 있는 문서(`serge-core`의 문서 모델)를 그립니다.
   - 웹과 SSR은 문단(`<p>` 안의 strong·em·code·a), 목록, `<pre><code>`, 표, 이미지, 앵커가 있는 제목을 냅니다. 코드 블록은 빌드 때 하이라이팅한 토큰을 테마 토큰 클래스로 냅니다.
   - 이번 단계에서는 웹과 SSR 전용입니다. `Prose`와 문서 모델은 `serge-core`에 있어 모든 타깃에서 컴파일되고(`02-architecture.md` §2의 `serge-content`), 예외는 네이티브 창의 렌더러에만 해당합니다. 네이티브 창은 문서 제목을 이름으로 단 빈 자리 상자를 그리고, 개발 빌드는 한 번 경고합니다. 결정 기록은 `04-open-questions.md`에 있습니다.

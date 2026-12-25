@@ -30,7 +30,7 @@ pub trait IntoProp<T> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` takes no child elements",
     label = "this widget takes no children",
-    note = "containers (`View`, `Stack`, `Card`) and components with a `children: Element` argument take children"
+    note = "containers (`View`, `Stack`, `Card`), content widgets (`Paragraph`, `ListItem`, `TableCell`, ..) and components with a `children: Element` argument take children"
 )]
 pub trait Children: Sized {
     /// Appends a child.
@@ -102,6 +102,64 @@ impl<T, V: PropValue<T>> IntoProp<T> for Const<V> {
 impl<T, V: PropValue<T>> IntoArg<T> for Const<V> {
     fn into_arg(self) -> T {
         self.0.into_value()
+    }
+}
+
+/// The value of a property fixed when a widget is built, because it chooses
+/// the HTML element or class (`level: 2`, `role: Role::Main`): a literal, a
+/// path or a field access.
+#[diagnostic::on_unimplemented(
+    message = "this property is fixed when the widget is built and takes no expression",
+    label = "expected a literal, a path or a field",
+    note = "it chooses the widget's HTML element: compute the value in a `let` before `ui!`, or write a widget per case under `if`"
+)]
+pub trait FixedValue<T> {
+    /// The value.
+    fn fixed_value(self) -> T;
+}
+
+impl<T, V: PropValue<T>> FixedValue<T> for Lit<V> {
+    fn fixed_value(self) -> T {
+        self.0.into_value()
+    }
+}
+
+impl<T, V: PropValue<T>> FixedValue<T> for Const<V> {
+    fn fixed_value(self) -> T {
+        self.0.into_value()
+    }
+}
+
+/// `header: true`: the cell heads its column.
+impl PropValue<Option<crate::CellHeader>> for bool {
+    fn into_value(self) -> Option<crate::CellHeader> {
+        self.then_some(crate::CellHeader::Column)
+    }
+}
+
+impl PropValue<Option<crate::CellHeader>> for crate::CellHeader {
+    fn into_value(self) -> Option<crate::CellHeader> {
+        Some(self)
+    }
+}
+
+/// `src: "/og.png"`: a URL whose image size is not known.
+impl PropValue<crate::WebAsset> for &'static str {
+    fn into_value(self) -> crate::WebAsset {
+        crate::WebAsset::new(self)
+    }
+}
+
+impl PropValue<crate::WebAsset> for String {
+    fn into_value(self) -> crate::WebAsset {
+        crate::WebAsset::new(self)
+    }
+}
+
+/// `og_image: web_asset!("img/og.png")`: the file's URL.
+impl PropValue<String> for crate::WebAsset {
+    fn into_value(self) -> String {
+        self.into()
     }
 }
 

@@ -1,0 +1,18 @@
+error[E0277]: this property is fixed when the widget is built and takes no expression
+ --> tests/ui/reactive_level.rs:6:13
+  |
+6 |     let _ = ui! { Heading { level: level(), "Install" } };
+  |             ^^^^^^^^^^^^^^^^-----^^^^^^^^^^^^^^^^^^^^^^^^
+  |             |               |
+  |             |               required by a bound introduced by this call
+  |             expected a literal, a path or a field
+  |
+  = help: the trait `serge_core::builder::FixedValue<u8>` is not implemented for `serge::__private::Dyn<{closure@$DIR/tests/ui/reactive_level.rs:6:36: 6:41}>`
+  = note: it chooses the widget's HTML element: compute the value in a `let` before `ui!`, or write a widget per case under `if`
+note: required by a bound in `serge::widgets::Heading::<L>::level`
+ --> $WORKSPACE/crates/serge-core/src/widgets/content.rs
+  |
+  | impl<L> Heading<L> {
+  |     /// Its level, 1 for the page's title to 6. Fixed when it is built.
+  |     pub fn level(mut self, v: impl FixedValue<u8>) -> Heading<Set> {
+  |                                    ^^^^^^^^^^^^^^ required by this bound in `Heading::<L>::level`

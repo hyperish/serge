@@ -7,8 +7,9 @@ use std::rc::Rc;
 
 use serge_style::{Align, Layout, Length, Overflow, Position, StyleColor, StyleProp};
 
-use crate::builder::{Build, IntoProp};
+use crate::builder::{Build, FixedValue, IntoProp};
 use crate::element::{Attr, AttrValue, Cursor, Element, Handler, Kind, Node, Prop, Widget};
+use crate::form::{Role, TextVariant};
 use crate::paint::{PaintCtx, Rect};
 
 /// Style properties shared by every built-in widget.
@@ -107,6 +108,10 @@ pub trait Styled: Sized {
     fn font_weight(self, v: impl IntoProp<u16>) -> Self {
         self.__style(v, StyleProp::FontWeight)
     }
+    /// Line height, in multiples of the font size (`line_height: 1.6`).
+    fn line_height(self, v: impl IntoProp<f32>) -> Self {
+        self.__style(v, StyleProp::LineHeight)
+    }
     /// Share of the free main-axis space.
     fn grow(self, v: impl IntoProp<f32>) -> Self {
         self.__style(v, StyleProp::Grow)
@@ -158,6 +163,19 @@ pub trait Styled: Sized {
     /// Left inset.
     fn left(self, v: impl IntoProp<Length>) -> Self {
         self.__style(v, StyleProp::Left)
+    }
+
+    /// What it is called for a screen reader (`label: "Flags"`). On the web a
+    /// container needs a `role` to be named.
+    fn label(mut self, v: impl IntoProp<String>) -> Self {
+        attr(self.widget(), Attr::Label, v, AttrValue::Str);
+        self
+    }
+    /// What it means for a screen reader: `role: Role::Main`,
+    /// `Role::Navigation`. Fixed when it is built.
+    fn role(mut self, v: impl FixedValue<Role>) -> Self {
+        self.widget().form.role = Some(v.fixed_value());
+        self
     }
 
     #[doc(hidden)]
@@ -230,7 +248,8 @@ widgets! {
     Canvas => Canvas,
     /// Progress from 0.0 to 1.0: `ProgressBar { value: p() }`.
     ProgressBar => ProgressBar,
-    /// Navigation: `Link { to: "/projects", "Projects" }`.
+    /// Navigation: `Link { to: "/projects", "Projects" }`. It takes inline
+    /// widgets too: `Link { to: "/docs/dev", "About " Code { "hyve dev" } }`.
     Link => Link,
 }
 
@@ -247,6 +266,9 @@ macro_rules! containers {
 
 containers!(View, Stack, Card);
 
+mod content;
+pub use content::*;
+
 fn attr<T: Clone + 'static>(w: &mut Widget, a: Attr, v: impl IntoProp<T>, f: fn(T) -> AttrValue) {
     w.attrs.push((a, v.into_prop().map(f)));
 }
@@ -257,15 +279,16 @@ impl Text {
         attr(&mut self.0, Attr::Text, v, AttrValue::Str);
         self
     }
+
+    /// The part it plays: `variant: TextVariant::Lead`. Fixed when it is
+    /// built.
+    pub fn variant(mut self, v: impl FixedValue<TextVariant>) -> Self {
+        self.0.form.variant = v.fixed_value();
+        self
+    }
 }
 
 impl Link {
-    #[doc(hidden)]
-    pub fn __text(mut self, v: impl IntoProp<String>) -> Self {
-        attr(&mut self.0, Attr::Text, v, AttrValue::Str);
-        self
-    }
-
     /// The route to open.
     pub fn to(mut self, v: impl IntoProp<String>) -> Self {
         attr(&mut self.0, Attr::Href, v, AttrValue::Str);

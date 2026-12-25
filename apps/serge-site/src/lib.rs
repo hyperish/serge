@@ -19,13 +19,15 @@ pub const JSON_LD: &str = r#"{"@context":"https://schema.org","@type":"WebSite",
 #[component]
 pub fn Home() -> Element {
     ui! {
-        View { padding: 16px, gap: 8px,
-            Head { json_ld: JSON_LD }
-            Text { "Serge site" }
-            Link { to: "/docs", "Docs" }
-            Link { to: "/search", "Search" }
-            Link { to: "/about", "About" }
-            Link { to: "https://example.com/", "Elsewhere" }
+        Head { json_ld: JSON_LD }
+        Heading { level: 1, "Serge site" }
+        Paragraph { variant: TextVariant::Lead,
+            "Pages of text, a document section and one page that searches."
+        }
+        List {
+            ListItem { Link { to: "/docs/install", "Install serge" } }
+            ListItem { "Read how " Link { to: "/docs/routing", "routes" } " work" }
+            ListItem { "Look " Link { to: "https://example.com/", "elsewhere" } }
         }
     }
 }
@@ -34,12 +36,12 @@ pub fn Home() -> Element {
 #[component]
 pub fn Docs() -> Element {
     ui! {
-        View { padding: 16px, gap: 8px,
-            Head { title: "Docs · Serge site", description: "How to build with serge." }
-            Text { "Docs" }
-            Link { to: "/docs/install", "Install" }
-            Link { to: "/docs/routing", "Routing" }
-            Link { to: "/", "Home" }
+        Head { title: "Docs · Serge site", description: "How to build with serge." }
+        Heading { level: 1, "Docs" }
+        List {
+            for doc in DOCS { key: doc.0,
+                ListItem { Link { to: format!("/docs/{}", doc.0), "{doc.1}" } }
+            }
         }
     }
 }
@@ -47,27 +49,91 @@ pub fn Docs() -> Element {
 /// One document.
 #[component]
 pub fn Doc(page: Path<String>) -> Element {
+    let install = page.as_str() == "install";
     let title = DOCS
         .iter()
         .find(|(slug, _)| *slug == page.as_str())
         .map_or("Unknown", |(_, title)| *title);
-    let body = if page.as_str() == "install" {
-        STATIC_ONLY
-    } else {
-        "How routes work"
-    };
     // The install guide was at `/install` before.
-    let moved: Vec<String> = if page.as_str() == "install" {
+    let moved: Vec<String> = if install {
         vec!["/install".into()]
     } else {
         Vec::new()
     };
     ui! {
-        View { padding: 16px, gap: 8px,
-            Head { title: format!("{title} · Serge site"), redirect_from: moved.clone() }
-            Text { "{title}" }
-            Text { "{body}" }
-            Link { to: "/docs", "Docs" }
+        Head { title: format!("{title} · Serge site"), redirect_from: moved.clone() }
+        Heading { level: 1, "{title}" }
+        if install { InstallGuide {} } else { RoutingGuide {} }
+    }
+}
+
+#[component]
+fn InstallGuide() -> Element {
+    ui! {
+        Paragraph { variant: TextVariant::Lead, "{STATIC_ONLY}" }
+        List { ordered: true,
+            ListItem { "Install the command."
+                CodeBlock { lang: "sh", "cargo install hyve" }
+            }
+            ListItem { "Make a project and open it."
+                CodeBlock { lang: "sh", "hyve new shop\ncd shop\nhyve dev" }
+            }
+        }
+        Disclosure { summary: "On Linux",
+            Paragraph { "A window needs " Code { "libxkbcommon" } "; the web needs nothing more." }
+        }
+    }
+}
+
+/// How each way to deliver a route behaves: a table wider than a phone.
+const DELIVERY: [(&str, &str, &str); 3] = [
+    (".static_route(\"/docs\", Docs)", "In the build", "None"),
+    (
+        ".hydrate_route(\"/search\", Search)",
+        "In the build",
+        "After the page shows",
+    ),
+    (".route(\"/editor\", Editor)", "In the browser", "First"),
+];
+
+/// Code in a constant needs no `{{`.
+const EXAMPLE: &str = r#"feature()
+    .static_route("/docs/{page}", Doc)
+    .paths(|| DOCS.map(|(slug, _)| format!("/docs/{slug}")))"#;
+
+#[component]
+fn RoutingGuide() -> Element {
+    ui! {
+        Head { og_image: web_asset!("img/card.png") }
+        Paragraph { variant: TextVariant::Lead, "How routes work" }
+        Paragraph {
+            "A route is a path and the component that draws it. A part in braces, like "
+            Code { "{{page}}" } ", is an argument of the component."
+        }
+        Image {
+            src: web_asset!("img/route.svg"), priority: true,
+            alt: "The address /docs/routing matches the route /docs/{{page}}, which draws Doc.",
+        }
+        Heading { level: 2, anchor: "delivery", "Delivery" }
+        Table { label: "How a route is delivered",
+            TableHead { TableRow {
+                TableCell { header: true, "Route" }
+                TableCell { header: true, "Drawn" }
+                TableCell { header: true, "Program" }
+            } }
+            TableBody {
+                for row in DELIVERY { key: row.0,
+                    TableRow {
+                        TableCell { header: CellHeader::Row, Code { "{row.0}" } }
+                        TableCell { "{row.1}" }
+                        TableCell { "{row.2}" }
+                    }
+                }
+            }
+        }
+        Heading { level: 2, anchor: "example", "Example" }
+        CodeBlock { lang: "rust",
+            code: EXAMPLE,
         }
     }
 }
@@ -76,11 +142,9 @@ pub fn Doc(page: Path<String>) -> Element {
 #[component]
 pub fn About() -> Element {
     ui! {
-        View { padding: 16px, gap: 8px,
-            Head { title: "About · Serge site", og_image: "/favicon.svg" }
-            Text { "About" }
-            Link { to: "/", "Home" }
-        }
+        Head { title: "About · Serge site", og_image: "/favicon.svg" }
+        Heading { level: 1, "About" }
+        Paragraph { "This site is the " Em { "fixture" } " of serge's static export." }
     }
 }
 
@@ -89,13 +153,10 @@ pub fn About() -> Element {
 pub fn Search() -> Element {
     let query = signal(String::new());
     ui! {
-        View { padding: 16px, gap: 8px,
-            Head { title: "Search · Serge site" }
-            Text { "Search the site" }
-            Input { placeholder: "Search", value: query(), changed(q) => { query.set(q); } }
-            Text { "Results for: {query()}" }
-            Link { to: "/docs", "Docs" }
-        }
+        Head { title: "Search · Serge site", og_image: web_asset!("img/card.png") }
+        Heading { level: 1, "Search the site" }
+        Input { label: "Search", placeholder: "Search", value: query(), changed(q) => { query.set(q); } }
+        Text { role: Role::Status, "Results for: {query()}" }
     }
 }
 
@@ -103,25 +164,32 @@ pub fn Search() -> Element {
 #[component]
 pub fn NotFound() -> Element {
     ui! {
-        View { padding: 16px, gap: 8px,
-            Head { title: "Not found · Serge site" }
-            Text { "This page is not here" }
-            Link { to: "/", "Home" }
-        }
+        Head { title: "Not found · Serge site" }
+        Heading { level: 1, "This page is not here" }
+        Paragraph { "Start again from the " Link { to: "/", "first page" } "." }
     }
 }
 
-/// The head every page starts from; a page's own `Head` overrides it.
+/// The head every page starts from, which a page's own `Head` overrides,
+/// and the frame around every page.
 fn layout(screen: Element) -> Element {
     ui! {
-        View {
-            Head {
-                title: "Serge site",
-                description: "A small site built with serge.",
-                icons: vec![Icon::new("/favicon.svg").media_type("image/svg+xml")],
-                theme_color: "#0b0b0f",
-                twitter_card: "summary",
-            }
+        Head {
+            title: "Serge site",
+            description: "A small site built with serge.",
+            icons: vec![Icon::new("/favicon.svg").media_type("image/svg+xml")],
+            theme_color: "#0b0b0f",
+            twitter_card: "summary",
+        }
+        SkipLink { to: "#content", "Skip to content" }
+        View { role: Role::Navigation, label: "Site",
+            layout: Layout::Row, wrap: true, gap: 16px, padding: 16px,
+            Link { to: "/", "Home" }
+            Link { to: "/docs", "Docs" }
+            Link { to: "/search", "Search" }
+            Link { to: "/about", "About" }
+        }
+        View { role: Role::Main, web::id: "content", padding: 16px, gap: 16px, max_width: 720px,
             {screen}
         }
     }
