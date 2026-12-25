@@ -8,6 +8,20 @@ use serge::prelude::*;
 /// elements.
 pub const SECTIONS: [(u8, &str); 3] = [(2, "Install"), (3, "On Linux"), (2, "Next")];
 
+/// A section of a depth its caller chooses: the heading, the list and the
+/// cell are other elements from one use to the next, inside one template.
+#[component]
+pub fn Section(level: u8, numbered: bool, head: Option<CellHeader>) -> Element {
+    ui! {
+        View { gap: 4px,
+            Heading { level: level, "Section" }
+            List { ordered: numbered, ListItem { "One" } }
+            Table { TableBody { TableRow { TableCell { header: head, "Cell" } } } }
+            Text { "After" }
+        }
+    }
+}
+
 #[component]
 pub fn Content() -> Element {
     let port = signal(3000);
@@ -30,6 +44,9 @@ pub fn Content() -> Element {
                 for section in SECTIONS { key: section.1,
                     Heading { level: section.0, "{section.1}" }
                 }
+                Section { level: 2, numbered: false }
+                Section { level: 4, numbered: true, head: CellHeader::Row }
+                Section { level: 2, numbered: true }
                 CodeBlock { lang: "rust", "fn main() {{\n    println!(\"<hi>\");\n}}" }
                 List { ordered: true,
                     ListItem { "Install" }

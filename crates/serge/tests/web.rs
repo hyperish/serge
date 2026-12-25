@@ -716,7 +716,7 @@ pub fn Missing() -> Element {
     ui! {
         Stack {
             Text { "Nothing here" }
-            Link { to: "/", "Start" }
+            Link { to: "/", Em { "Start" } " again" }
         }
     }
 }
@@ -737,7 +737,8 @@ fn unknown_addresses_draw_the_not_found_screen() {
     let prevented = record_clicks(&c);
     let _m = mount(&c, app.scope.clone(), move || app.element());
     assert_eq!(texts(&c, ".serge-text"), ["Nothing here"]);
-    find(&c, ".serge-link", "Start").click();
+    // The click lands on a widget inside the link.
+    find(&c, ".serge-link em", "Start").click();
     assert_eq!(prevented.borrow().as_slice(), [true]);
     assert_eq!(texts(&c, ".serge-text"), ["Home"]);
 }

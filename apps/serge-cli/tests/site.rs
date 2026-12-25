@@ -311,6 +311,7 @@ fn the_build_writes_a_static_site_folder() {
     let read = |name: &str| {
         std::fs::read_to_string(site.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
     };
+    let mut named = 0;
     for (file, title) in [
         ("index.html", "Serge site"),
         ("docs.html", "Docs · Serge site"),
@@ -333,7 +334,16 @@ fn the_build_writes_a_static_site_folder() {
             let url = &url[..url.find('"').unwrap()];
             assert!(site.join(url).is_file(), "{file} links missing {url}");
         }
+        // So is an asset its head names by the site's own address.
+        let own = "\"https://site.serge.example/assets/";
+        for (at, _) in html.match_indices(own) {
+            let url = &html[at + "\"https://site.serge.example/".len()..];
+            let url = &url[..url.find('"').unwrap()];
+            assert!(site.join(url).is_file(), "{file} names missing {url}");
+            named += 1;
+        }
     }
+    assert_eq!(named, 2, "the routing guide's and the search page's cards");
     let not_found = read("404.html");
     assert!(not_found.contains("This page is not here"));
     assert!(not_found.contains(r#"<meta name="robots" content="noindex">"#));

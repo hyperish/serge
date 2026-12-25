@@ -49,7 +49,10 @@ fn a_screen_reader_gets_the_structure() {
             (1, "The hyve guide"),
             (2, "Install"),
             (3, "On Linux"),
-            (2, "Next")
+            (2, "Next"),
+            (2, "Section"),
+            (4, "Section"),
+            (2, "Section")
         ]
     );
     assert_eq!(
@@ -60,12 +63,12 @@ fn a_screen_reader_gets_the_structure() {
     let images = of_role(&t, Access::Image);
     assert_eq!(images[0].1.label(), Some("The first screen"));
     assert!(!images[0].1.is_hidden() && images[1].1.is_hidden());
-    assert_eq!(labels(&t, Access::Table), ["Flags"]);
-    assert_eq!(of_role(&t, Access::Row).len(), 3);
+    assert_eq!(labels(&t, Access::Table), ["", "", "", "Flags"]);
+    assert_eq!(of_role(&t, Access::Row).len(), 6);
     assert_eq!(labels(&t, Access::ColumnHeader), ["Flag", "Meaning"]);
-    assert_eq!(labels(&t, Access::RowHeader), ["--port", "--open"]);
-    assert_eq!(of_role(&t, Access::List).len(), 2);
-    assert_eq!(of_role(&t, Access::ListItem).len(), 3);
+    assert_eq!(labels(&t, Access::RowHeader), ["Cell", "--port", "--open"]);
+    assert_eq!(of_role(&t, Access::List).len(), 5);
+    assert_eq!(of_role(&t, Access::ListItem).len(), 6);
     let status = of_role(&t, Access::Status);
     assert_eq!(status[0].1.live(), Some(Live::Polite));
     let closed = of_role(&t, Access::DisclosureTriangle);
@@ -228,7 +231,9 @@ fn a_link_around_other_widgets_is_their_text() {
 fn lists_images_and_tables_keep_their_shape() {
     let h = page();
     let w = |k: Kind| -> Vec<Rect> { h.ui().widgets(k).into_iter().map(|(r, _)| r).collect() };
-    let (lists, items) = (w(Kind::List), w(Kind::ListItem));
+    // After the three sections' own.
+    let after = |k: Kind| w(k).split_off(3);
+    let (lists, items) = (after(Kind::List), after(Kind::ListItem));
     // Items start after the markers, and a list inside an item again.
     assert!((items[0].x - lists[0].x - 24.0).abs() < 0.5);
     assert!((lists[1].x - items[1].x).abs() < 0.5);
@@ -238,7 +243,7 @@ fn lists_images_and_tables_keep_their_shape() {
     assert!((images[1].width - 20.0).abs() < 0.5);
     assert!((images[1].height - 2.0).abs() < 0.5);
     // Columns line up over the rows.
-    let cells = w(Kind::TableCell);
+    let cells = after(Kind::TableCell);
     assert_eq!(cells.len(), 6);
     for row in cells.chunks(2) {
         assert!((row[0].x - cells[0].x).abs() < 0.5);
