@@ -30,6 +30,25 @@ together. Entries that break existing users start with **Breaking:**.
   hashed production address, with an image's size read at compile time. The
   dev server resolves the same address, and a production build fails when a
   page or the program names an asset the bundle does not have.
+- `serge-content`, a new crate for an app's `build.rs`: it compiles the
+  Markdown files of `content/`, with TOML front matter, into typed static
+  data (`serge::content!()`, `serge::content::Page`) with a table of
+  contents, anchors, links between files, images by hash and size, and
+  highlighted code. A build with a wrong page stops and shows every problem
+  with its line. Nothing of the crate is in the app's program or its wasm.
+- `Prose { doc: page.body }` draws such a document with the content widgets,
+  the same bytes from the server and the browser. A native window shows a box
+  with the document's title for now.
+- `web::data_*` sets a `data-*` attribute, and the classes `serge-no-script`
+  and `serge-script-only` show a widget only without or only with JavaScript.
+- A static export checks every `href` and `src` of its pages: each leads to a
+  file of the site, with its anchor, or to another host.
+  `site = { link_hosts = [".."] }` lists the hosts pages may link to.
+- `site = { search = true }` indexes a static export with
+  [Pagefind](https://pagefind.app) 1.6.0, which has to be installed
+  (`cargo install pagefind --version =1.6.0 --locked`).
+- `serge-asset`, a new crate with the file reader `web_asset!` had, which
+  `serge-content` uses too.
 
 ### Changed
 
@@ -37,6 +56,8 @@ together. Entries that break existing users start with **Breaking:**.
   variants, `Kind::ALL` is longer, `Kind::html` is gone (use `Kind::shape`),
   and `Widget::resolve_style`, `serge_native_text`'s `layout`, `layout_ref`
   and `measure` take one more argument.
+- Hidden files in `web/` (`.gitignore`, `.DS_Store`) are no longer copied
+  into the bundle.
 - In `ui!` text without arguments, `{{` and `}}` are the braces `{` and `}`,
   as they already were in text with arguments.
 - Quotes in server-rendered text are written as they are instead of as

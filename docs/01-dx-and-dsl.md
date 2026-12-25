@@ -250,7 +250,7 @@ fn Doc(page: Path<String>) -> Element {
     let page = PAGES.iter().find(|p| p.path == path).expect("a listed page");
     ui! {
         Head { title: page.title, description: page.description, redirect_from: page.redirect_from }
-        View { role: Role::Article, web::data_pagefind_body: "",
+        View { web::data_pagefind_body: "",
             Heading { level: 1, "{page.title}" }
             Prose { doc: page.body }
         }
@@ -277,11 +277,17 @@ fn Doc(page: Path<String>) -> Element {
 - **본문**: 제목(2~6단계), 문단, 강조, 취소선, 링크, 이미지, 목록, 인용, 표(열 정렬 포함), 구분선, 줄바꿈, 코드를 씁니다. 모델에 담지 못하는 것은 조용히 빠지지 않고 오류가 됩니다: HTML, 각주, 할 일 목록, 1단계 제목, 건너뛴 제목 단계, 정의가 없는 참조 링크.
 - **제목의 앵커**: 제목 글자를 소문자로 바꾸고 빈칸을 `-`로, 글자·숫자·`-`·`_`가 아닌 것은 뺍니다. 한글은 그대로 둡니다. 같은 이름이 또 나오면 `-1`, `-2`를 붙입니다. `## 설치 {#install}`로 직접 정할 수 있고, 직접 정한 이름이 겹치면 오류입니다. 목차는 `page.toc`입니다(단계, 앵커, 글).
 - **링크**: 다른 문서는 파일로 가리킵니다(`[설치](install.md#linux)`). 그 문서의 주소로 바뀌고, 파일이나 앵커가 없으면 오류입니다. `/`로 시작하는 주소와 바깥 주소는 그대로 두고 export 뒤에 확인합니다(`03-adapters-and-pipeline.md` §3.6 "링크 검사"). `link_href`가 허용하지 않는 주소는 오류입니다.
-- **이미지**: `alt`가 비면 오류입니다. `.md`에서 본 상대 경로의 파일은 `web/content/` 아래로 복사되어 `web_asset!`과 같은 해시 주소와 크기를 받습니다. `/logo.png`는 `public/`의 파일이고 크기를 읽습니다. 다른 호스트의 이미지는 CSP(`img-src 'self' data:`)가 막으므로 오류입니다. `web/content/`는 만들어진 폴더라 앱의 `.gitignore`에 적습니다. `serge-content`는 달라진 파일만 쓰고, 더 쓰지 않는 파일은 지웁니다.
+- **이미지**: `alt`가 비면 오류입니다. `.md`에서 본 상대 경로의 파일은 `web/content/` 아래로 복사되어 `web_asset!`과 같은 해시 주소와 크기를 받습니다. `/logo.png`는 `public/`의 파일이고 크기를 읽습니다. 다른 호스트의 이미지는 CSP(`img-src 'self' data:`)가 막으므로 오류입니다. `web/content/`는 만들어진 폴더이고, 그 안의 `.gitignore`가 폴더 전체를 저장소에서 뺍니다(`web/`의 숨은 파일은 번들에 실리지 않음). `serge-content`는 달라진 파일만 쓰고 더 쓰지 않는 파일은 지웁니다. 자기가 만들지 않은 `web/content/`가 있으면 건드리지 않고 오류를 냅니다.
 - **코드 블록**: 언어는 `rust`, `toml`, `sh`, `ts`, `js`, `json`, `sql`, `text`이고 흔한 별명(`rs`, `bash`, `shell`, `typescript`, `javascript`, `txt`)도 됩니다. 언어를 적지 않으면 색 없이 냅니다. 모르는 언어는 오류입니다. 토큰은 `keyword`, `string`, `comment`, `constant`, `type`, `function` 여섯이고 `<span class="serge-kw">`처럼 짧은 클래스로 나갑니다. 색은 테마 역할(`Primary`, `Success`, `Muted`, `Warning`)이고, 그 역할과 `CodeBackground`의 짝을 팔레트의 AA 검사에 더합니다.
 - **금지 문구**: `Content::new().forbid("production-ready").build()`처럼 앱이 정한 문구가 파일에 나오면(대소문자와 줄바꿈 무시) 그 줄을 가리키는 오류입니다. 문서가 그 문구를 써야 하면 `allow_claims = ["production-ready"]`로 허용합니다. serge는 문구를 정하지 않습니다. Markdown 밖의 페이지, meta, JSON-LD에 거는 정직성 검사는 아직 없습니다(`05-implementation-plan.md` §5).
 - **오류**: 한 번에 모든 파일의 문제를 `content/docs/install.md:4:9` 꼴의 위치, 그 줄, 고치는 법과 함께 보이고 빌드를 멈춥니다.
-- **개발**: `hyve dev`는 `content/`의 변경도 보고 다시 빌드합니다.
+- **개발**: `hyve dev`는 `content/`의 변경도 보고 다시 빌드하므로 문서의 오류가 바로 나옵니다. 다만 개발 서버는 `static` 라우트를 그리지 않습니다. 그런 주소는 not-found 화면입니다(2026-12-25에 `apps/serge-site`로 확인. M1부터 그랬음). 문서의 모양은 `hyve build`가 쓴 폴더로 봅니다(`05-implementation-plan.md` §5).
+- **지금 코드 (2026-12-25, 공개 전)**: 위 규칙대로입니다.
+  - 컴파일러는 `crates/serge-content`(front matter는 `front.rs`, 본문은 `markdown.rs`, 하이라이팅은 `highlight.rs`)이고, 모델은 `crates/serge-core/src/content.rs`, `Prose`는 `crates/serge-core/src/widgets/content.rs`입니다.
+  - 문서 하나(`crates/serge-content/tests/site/`)를 Markdown에서 두 렌더러의 HTML까지 검사합니다. 컴파일한 식은 `crates/serge/tests/support/document.in`, HTML은 `crates/serge/tests/fixtures/prose.html`이고, SSR과 브라우저(새로 만듦, 복제, 하이드레이션)가 같은 바이트를 냅니다.
+  - `Prose`의 자식은 데이터라, `Prose`는 다른 위젯과 달리 소스의 자리마다 템플릿을 두지 않습니다. 같은 자리에 다른 문서가 오면 템플릿이 맞지 않기 때문입니다.
+  - 문단 밖의 HTML 주석(`<!-- -->`)은 오류가 아니고 페이지에 나가지 않습니다.
+  - 앱의 예는 `apps/serge-site`의 `build.rs`, `content/`, `src/lib.rs`의 `Guide`입니다.
 
 ### 확정 문법 기준 예시 (컴포넌트 조립 · `ui!` · 인라인 서버 함수 · Shm Ring Buffer · Live Activity)
 

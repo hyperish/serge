@@ -86,7 +86,7 @@
   - **예외**: `serge-content`가 Markdown으로 만든 문서를 그리는 `Prose`는 이번 단계에서 웹과 SSR 전용입니다. 위 원칙의 예외입니다.
     - 이유: 문서 본문은 문단 안의 서식 있는 글자(strong·em·code·링크)와 목록, 코드 블록, 표입니다. 네이티브 창에서 이것을 제대로 그리려면 parley의 범위별 스타일과 링크 hit-test, taffy grid가 필요한데, 모두 채팅·대시보드·모바일 단계로 미뤘습니다. 이 단계의 사이트는 웹 전용 앱이라 네이티브 창에서 문서를 그릴 곳이 없습니다.
     - `Prose`와 문서 모델은 `serge-core`에 있어 모든 타깃에서 컴파일됩니다. Markdown을 그 모델로 바꾸는 `serge-content`만 네이티브 전용이고 wasm에 들어가지 않습니다(`02-architecture.md` §2). 예외는 네이티브 창의 렌더러에만 해당합니다. 네이티브 창은 문서 제목을 이름으로 단 빈 자리 상자를 그리고, 개발 빌드는 한 번 경고합니다.
-  - **지금**: `Prose`도 `serge-content`도 없습니다. 위젯은 11종이고(`crates/serge-core/src/element.rs:97-120`), `Text`는 서식 없는 문자열 하나만 담습니다.
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전). `Kind`·`Attr`·`AttrValue`에 값이 느는 깨지는 변경입니다. [Markdown 문서](01-dx-and-dsl.md#markdown)
   - **그리는 방식 (제안, 2026-12-25)**: `Prose`는 문서 모델을 M3의 위젯으로 바꿔 자식으로 둡니다(`Kind::Prose` 안의 제목·문단·목록·표). 두 웹 렌더러가 위젯을 이미 같은 바이트로 내고 하이드레이션하므로, 문서를 위한 렌더러가 따로 없고 문서 안의 링크도 `Link`처럼 동작합니다.
     - M3에 없던 종류 넷을 더합니다: `Quote`(`<blockquote>`), `Rule`(`<hr>`), `Strike`(`<del>`), `Break`(`<br>`). `Prose`만 만들고 `ui!`의 위젯으로는 아직 내지 않습니다.
     - 하이라이팅한 코드만 위젯이 아니라 `CodeBlock`의 속성 하나(`Attr::Tokens`)입니다. 토큰마다 위젯이면 요소마다 하이드레이션 표시가 붙어 코드가 많은 쪽이 몇 배 커집니다. 두 렌더러가 `serge-core`의 함수 하나가 만든 HTML을 씁니다.
@@ -133,14 +133,16 @@
   - **고르지 않은 방식**: tree-sitter-highlight 0.27.2(MIT)를 주로 쓰기. 문법은 더 좋지만, 문법마다 C 소스를 빌드 때 컴파일하므로 C 컴파일러가 필요하고 첫 빌드가 느려집니다(첫 실행 시간은 추적하는 목표).
   - **Markdown**: pulldown-cmark 0.13.6(MIT)을 정확한 버전으로 고정해 쓰고, 첫 패치 때 소스를 들여옵니다(`hyperish/docs` `05-development-rules.md` §7의 8번). comrak은 BSD-2-Clause라 `MIT`를 고를 수 없어 포크할 수 없습니다(같은 절 1번).
   - **기록**: 라이선스는 2026-12-08에 crates.io와 GitHub에서 확인했습니다. 버전과 라이선스는 `02-architecture.md` §3 포크 표 아래의 "사이트와 문서 파이프라인의 포크·의존성"에 기록합니다(같은 절 6번).
-  - **구현 상태**: 없습니다. 계획의 M4입니다.
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전, `crates/serge-content/src/highlight.rs`).
   - **바뀐 것 (제안, 2026-12-25)**: 피처는 `parsing`, `default-syntaxes`, `yaml-load`, `regex-fancy`만 켭니다. TOML과 TypeScript 문법은 가져오지 않고 직접 씁니다. `tree-sitter-highlight`는 쓰지 않습니다. 이유와 문법별 라이선스는 `02-architecture.md` "하이라이팅 문법"에 있습니다.
 - **문서의 자리와 부르는 방법: `content/`와 `build.rs`** (제안, 2026-12-25)
   - **결정**: 앱의 `build.rs`가 `serge_content::build()`를 부르고, `serge::content!()`가 결과를 `&'static [Page]`로 넣습니다. [Markdown 문서](01-dx-and-dsl.md#markdown) · [이유와 고르지 않은 방식](02-architecture.md)
   - **앞 기록의 빈 곳을 채운 것**: 2026-12-08의 계획은 front matter의 이름만 정하고 `status`와 `allow_claims`의 뜻은 적지 않았습니다. `status`는 문서가 다루는 것의 단계(`alpha`·`preview`·`stable`)로, `allow_claims`는 앱이 정한 금지 문구의 문서별 예외로 정했습니다.
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전). 개발 서버가 `static` 라우트를 그리지 않아, 문서의 모양은 아직 `hyve build`의 폴더로만 봅니다.
 - **정적 export의 링크 검사와 검색** (제안, 2026-12-25)
   - **결정**: export는 모든 `href`·`src`가 폴더의 파일이나 허용한 호스트로 풀릴 때만 끝납니다. 바깥 링크의 호스트 목록(`site.link_hosts`)은 적은 앱에만 적용합니다. 검색은 `site.search = true`로 켜고 Pagefind 1.6.0을 정확한 버전으로 씁니다. [정적 export](03-adapters-and-pipeline.md#static-export)
   - **고르지 않은 방식**: `link_hosts`가 없으면 바깥 링크를 모두 거절하기. 새 사이트의 첫 바깥 링크에서 빌드가 멈춥니다. 표시(`data-pagefind-body`)가 있으면 저절로 색인하기. 표시를 빠뜨리면 검색이 조용히 비므로 켜는 것을 명시하게 했습니다.
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전). wasm 예산은 brotli 11로 130,000바이트입니다(잰 값 약 114,000). 검색 화면의 스크립트는 앱(`apps/serge-site/src/search.rs`)에 있고 serge의 위젯이 아닙니다.
 - **링크 활성화: 라우터가 맡는 클릭** (제안, 2026-12-08)
   - **결정**: 하이드레이션 뒤 라우터는 같은 출처이면서 클라이언트가 그리는 경로의 수정키 없는 왼쪽 클릭만 받습니다. 외부 주소, `mailto:`·`tel:`, `#` 조각이 있는 주소, `static` 경로와 클라이언트가 그리지 않는 경로는 브라우저에 맡깁니다. 네이티브는 `http`·`https` 주소를 OS의 기본 브라우저로 엽니다.
   - **바뀌는 기록**: 2026-12-02 [링크 대상](03-adapters-and-pipeline.md#link-href) 계약이 "수정키 없는 클릭은 하이드레이션 뒤 라우터가 처리하므로, 외부 주소로의 이동은 이 계약 밖"으로 둔 것을 바꿉니다. 같은 기록에서 네이티브가 `to`를 모두 라우터로 넘긴다는 부분도 바꿉니다(`http`·`https`는 OS 브라우저로). 아래 `href` 허용 목록은 그대로입니다.
