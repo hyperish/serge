@@ -725,6 +725,7 @@ fn create(cx: &Ctx, shape: &Shape) -> web_sys::Element {
 
 /// The parts of a widget's element its shape names.
 struct Parts {
+    kind: Kind,
     shape: Shape,
     /// The `<input>` holding value and state.
     input: Option<HtmlInputElement>,
@@ -751,8 +752,9 @@ fn part(el: &web_sys::Element, p: Part) -> Option<web_sys::Element> {
     }
 }
 
-fn parts(shape: Shape, el: &web_sys::Element) -> Parts {
+fn parts(kind: Kind, shape: Shape, el: &web_sys::Element) -> Parts {
     Parts {
+        kind,
         shape,
         input: part(el, shape.input).map(JsCast::unchecked_into),
         text: part(el, shape.text),
@@ -815,7 +817,7 @@ fn inlined(child: &Widget, site: &Site) -> bool {
 fn skeleton(cx: &Ctx, w: &Widget, site: &Site) -> web_sys::Element {
     let shape = w.shape();
     let el = create(cx, &shape);
-    let parts = parts(shape, &el);
+    let parts = parts(w.kind, shape, &el);
     let mut baked = Baked::default();
     if w.style.iter().all(Prop::is_const) {
         let values: Vec<StyleProp> = w.style.iter().map(Prop::get).collect();
@@ -946,19 +948,8 @@ fn wire(cx: &Rc<Ctx>, w: Widget, el: &web_sys::Element, source: Source, view: &V
     } = w;
     let class = shape.class;
     let html: HtmlElement = el.clone().unchecked_into();
-    let parts = Rc::new(parts(shape, el));
+    let parts = Rc::new(parts(kind, shape, el));
     let cloned = site.is_some();
-
-    if cfg!(debug_assertions) {
-        for (a, p) in &attrs {
-            if matches!(a, Attr::Label | Attr::Source) {
-                let v = view.enter(|| untrack(|| p.get()));
-                if let Some(problem) = kind.attribute_problem(&shape, *a, &v) {
-                    serge_core::warn_once(|| problem);
-                }
-            }
-        }
-    }
 
     // Style and attributes in the order server rendering writes them
     // (`serge_core::shape::in_template`): what a template holds, then the
@@ -1280,6 +1271,11 @@ fn set_attr(el: &web_sys::Element, parts: &Parts, a: Attr, v: &AttrValue) {
             }
         }
         _ => {
+            if cfg!(debug_assertions)
+                && let Some(problem) = parts.kind.attribute_problem(&parts.shape, a, v)
+            {
+                serge_core::warn_once(|| problem);
+            }
             let (target, values) = html_attributes(&parts.shape, a, v);
             let Some(el) = part(el, target) else { return };
             for (name, value) in values {

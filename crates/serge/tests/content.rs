@@ -205,6 +205,25 @@ fn links_in_text_are_reached() {
     assert_eq!(h.opened_urls().len(), 2);
 }
 
+/// A link around an image or a card shows and says what is in it.
+#[test]
+fn a_link_around_other_widgets_is_their_text() {
+    let h = Headless::new(400.0, 300.0, || {
+        ui! {
+            View {
+                Link { to: "https://example.com/", Image {
+                    src: WebAsset::new("/logo.svg").with_size(20, 20), alt: "Home",
+                } }
+                Link { to: "https://example.com/card", Card { Text { "Card" } } }
+            }
+        }
+    });
+    assert_eq!(labels(&tree(&h), Access::Link), ["Home", "Card"]);
+    h.click_text("Home");
+    h.click_text("Card");
+    assert_eq!(h.opened_urls().len(), 2, "{:?}", h.opened_urls());
+}
+
 #[test]
 fn lists_images_and_tables_keep_their_shape() {
     let h = page();

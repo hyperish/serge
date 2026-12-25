@@ -16,9 +16,31 @@ together. Entries that break existing users start with **Breaking:**.
 ### Added
 
 - This changelog, and a security policy in `SECURITY.md`.
+- Widgets for pages of text: `Heading`, `Paragraph`, `Strong`, `Em`, `Code`,
+  `Span`, `CodeBlock`, `List` and `ListItem`, `Image`, `Table` with
+  `TableHead`, `TableBody`, `TableRow` and `TableCell`, `Disclosure`, and
+  `SkipLink`. On the web they are the matching HTML elements, the same bytes
+  from the server and the browser. Native windows draw them simply: a
+  paragraph in one style, tables with equal columns, and an image as a box
+  with its description.
+- `role` and `label` on every widget, for landmarks and screen-reader names on
+  the web and through AccessKit on native; `line_height` on every widget;
+  `variant` on `Text` and `Paragraph`. `Link` takes inline widgets.
+- `web_asset!("img/hero.png")`: a file of the app's `web/` folder by its
+  hashed production address, with an image's size read at compile time. The
+  dev server resolves the same address, and a production build fails when a
+  page or the program names an asset the bundle does not have.
 
 ### Changed
 
+- **Breaking:** `Kind`, `Node`, `Attr`, `AttrValue` and `StyleProp` have new
+  variants, `Kind::ALL` is longer, `Kind::html` is gone (use `Kind::shape`),
+  and `Widget::resolve_style`, `serge_native_text`'s `layout`, `layout_ref`
+  and `measure` take one more argument.
+- In `ui!` text without arguments, `{{` and `}}` are the braces `{` and `}`,
+  as they already were in text with arguments.
+- Quotes in server-rendered text are written as they are instead of as
+  `&quot;`, as the browser writes them.
 - README: a status note says serge is a 0.x preview whose patch releases
   have shipped breaking changes, released together with hyve and orbic. The
   120 fps figure, which was never measured, is removed. The SSR wording for

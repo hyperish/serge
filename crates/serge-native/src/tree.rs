@@ -311,19 +311,43 @@ impl Tree {
         out
     }
 
-    /// The text of `id` with its inline widgets' in place.
+    /// The text of `id` with its inline widgets' in place, and what its
+    /// images show. An inline widget is drawn as its text, so a link around
+    /// other widgets has all of theirs.
     pub fn text_of(&self, id: usize) -> String {
         let Some(n) = self.node(id) else {
             return String::new();
         };
+        let kind = match n.kind {
+            NKind::Widget(kind) => kind,
+            _ => return n.text().to_owned(),
+        };
+        if kind == Kind::Image {
+            return n.attr(Attr::Alt).map_or("", AttrValue::as_str).to_owned();
+        }
         if !n.form.mixed {
             return n.text().to_owned();
         }
         let mut out = String::new();
         for c in self.flat_children(id) {
-            out.push_str(&self.text_of(c));
+            if kind.is_inline() {
+                self.all_text(c, &mut out);
+            } else {
+                out.push_str(&self.text_of(c));
+            }
         }
         out
+    }
+
+    fn all_text(&self, id: usize, out: &mut String) {
+        let own = self.text_of(id);
+        if !own.is_empty() {
+            out.push_str(&own);
+            return;
+        }
+        for c in self.flat_children(id) {
+            self.all_text(c, out);
+        }
     }
 }
 

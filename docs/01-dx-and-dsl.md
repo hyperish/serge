@@ -72,7 +72,7 @@
       - **구현 (제안, 2026-12-14)**: 매크로는 `T`가 제네릭 인자인지 알 수 없어(타입은 매크로 뒤에 정해짐) `T::X`도 굽습니다. 대신 웹 타깃이 템플릿을 만들 때 구운 값을 자리마다 기억하고, 복제본마다 그 값과 자기 값을 비교해 다른 것만 적용합니다(`crates/serge-web-dom/src/lib.rs`의 `Baked`). 비교는 DOM 작업 없이 값끼리 하므로 싸고, 단형화가 달라도 위젯마다 맞는 값이 나옵니다. `Self::X`, `<T as Tr>::X`, 제네릭 인자가 붙은 경로(`Foo::<T>::X`)는 매크로가 알아보므로 굽지 않습니다.
     - 호출(`ThemeColor::Primary.with_alpha(0.1)`)은 "그 밖의 식"이라 굽지 않습니다. 자주 쓰는 옅은 색은 `const TINT: StyleColor = ThemeColor::Primary.with_alpha(0.1);`처럼 항목으로 두고, `background: theme::TINT`처럼 여러 마디 경로로 쓰면 템플릿에 들어갑니다. 한 마디(`background: TINT`)로 쓰면 지금처럼 복제본마다 적용합니다.
     - 매크로 호출 `web_asset!(..)`은 컴파일 때 정해지는 값이므로 고정 값으로 다루고 굽습니다(아래 "콘텐츠 위젯과 head"). 표준 매크로 `include_str!`·`concat!`·`env!`도 같습니다(제안, 2026-12-25).
-    - **지금 코드 (M2, 2026-12-14)**: 리터럴과 여러 마디 경로를 굽고(`Const`, `crates/serge-macros/src/ui.rs`의 `is_item_path`), 한 마디 경로와 필드 접근은 복제본마다 적용합니다(`Lit`). `native::cursor`는 둘 다 받습니다. 매크로 호출은 다시 평가하는 식이었고, M3에서 위 네 매크로를 고정 값으로 바꿉니다.
+    - **지금 코드 (M2, 2026-12-14)**: 리터럴과 여러 마디 경로를 굽고(`Const`, `crates/serge-macros/src/ui.rs`의 `is_item_path`), 한 마디 경로와 필드 접근은 복제본마다 적용합니다(`Lit`). `native::cursor`는 둘 다 받습니다. 위 네 매크로의 호출도 M3(2026-12-25)부터 고정 값으로 굽습니다(`is_compile_time_macro`).
 - **정렬 값**: `align`·`justify`는 `Align::Center`처럼 씁니다. prelude는 문서 예시의 `v_stack`·`h_stack`만 소문자 상수로 내보냅니다(`start`·`end` 같은 소문자 상수는 그 prelude를 쓰는 파일의 `let start = ..`를 상수 패턴으로 바꿔 버림).
 - **사용자 컴포넌트**: `#[component]`는 함수를 그대로 두고 같은 이름의 타입 상태(typestate) 빌더를 만듭니다. 필수 프로퍼티·이벤트가 빠지면 그 이름을 적은 컴파일 오류입니다. 컴포넌트 호출은 영역이라 프로퍼티 식이 읽은 시그널이 바뀌면 다시 만들어지고(지역 상태는 사라짐), 본문은 추적하지 않습니다.
 - **키 있는 목록**: 같은 키의 항목은 값이 같으면 뷰를 유지한 채 옮기고, 값이 바뀌면 그 항목만 다시 만듭니다(항목 타입은 `Clone + PartialEq`). 같은 키가 두 번 나오면 서로 다른 항목으로 다룹니다.
@@ -179,7 +179,7 @@ pub fn InstallPage() -> Element {
   - `ListItem`과 `TableCell`은 다른 위젯(안쪽 `List`, `Image` 등)도 받습니다. `<p>`와 제목, 문장 안의 위젯에 블록 위젯을 넣으면 HTML 파서가 요소를 갈라놓으므로 경고합니다. 표의 부분을 잘못 겹쳐도(`TableHead`·`TableBody` 없이 `TableRow`) 같습니다.
   - `CodeBlock`은 위치 텍스트나 `code: include_str!("../examples/app.rs")`를 받고, 줄을 바꾸지 않고 가로로 스크롤합니다. 하이라이팅은 M4의 `serge-content`가 합니다.
   - 링크의 `href`와 클릭은 `Link`와 같은 규칙을 따릅니다(`03-adapters-and-pipeline.md` §1.1의 링크 대상과 링크 활성화).
-  - 네이티브 1단계: 이어진 글자와 문장 안의 위젯을 한 스타일의 글로 그리고(문단 안의 서식은 그리지 않음), 링크는 AccessKit의 링크로 노출하며 Tab과 Enter로도 엽니다. 글자 없이 홀로 있는 링크는 지금의 `Link`처럼 누를 수 있습니다. parley의 범위별 스타일과 문단 속 링크의 hit-test는 채팅·모바일 단계입니다. 그래서 `04-open-questions.md` "`Prose`"의 끝나는 조건(네이티브의 문단 안 서식, 링크 hit-test, 표의 grid)은 이것으로 채워지지 않습니다.
+  - 네이티브 1단계: 이어진 글자와 문장 안의 위젯을 한 스타일의 글로 그리고(문단 안의 서식은 그리지 않음), 링크는 AccessKit의 링크로 노출하며 Tab과 Enter로도 엽니다. 글자 없이 홀로 있는 링크는 지금의 `Link`처럼 누를 수 있습니다. 이미지나 카드를 감싼 링크는 그 안의 글(이미지는 `alt`)로 그립니다. parley의 범위별 스타일과 문단 속 링크의 hit-test는 채팅·모바일 단계입니다. 그래서 `04-open-questions.md` "`Prose`"의 끝나는 조건(네이티브의 문단 안 서식, 링크 hit-test, 표의 grid)은 이것으로 채워지지 않습니다.
 - **`Image`**: `Image { src: web_asset!(..), alt: "..", fit: Fit::Cover, loading: Loading::Lazy, priority: true }`.
   - `src`와 `alt`는 필수이고, 빠지면 그 이름을 적은 컴파일 오류입니다. 장식 이미지는 `alt: ""`로 적습니다.
   - 고유 크기는 `web_asset!`이 컴파일 때 읽어 HTML의 `width`·`height` 속성이 되고, 화면 크기는 공통 프로퍼티 `width`·`height`로 바꿉니다. 부모보다 넓어지지 않고, 비율을 지킵니다. `src`에는 URL 문자열도 쓸 수 있고(`public/`의 파일, 다른 출처), 이때는 `WebAsset::new("/og.png").with_size(1200, 630)`으로 크기를 줍니다. 크기를 모르면 그림이 늦게 오며 화면이 밀리므로 경고합니다.
@@ -200,7 +200,12 @@ pub fn InstallPage() -> Element {
 - **`Disclosure`**: `Disclosure { summary: "..", open: false, Paragraph { ".." } }`. `summary`는 늘 보이는 머리글이고(빠지면 컴파일 오류), 자식 블록은 펼쳤을 때 보이는 내용입니다.
   - `open`은 처음 상태입니다(기본 `false`). 시그널을 읽는 식이면 그 시그널이 바뀔 때 다시 맞춥니다. 하이드레이션은 `open`을 다시 쓰지 않으므로, 그 전에 사용자가 연 것은 열린 채로 남습니다.
   - 웹과 SSR은 `<details>`/`<summary>`라 JS 없이도 열고 닫힙니다. 좁은 화면의 헤더 메뉴와 문서 사이드바에 씁니다.
-  - 네이티브 1단계: 머리글을 누르거나 Enter·Space로 접고 펼치는 컨테이너.
+  - 네이티브 1단계: 머리글을 누르거나 Enter·Space로 접고 펼치는 컨테이너. 접을 때 안쪽에 있던 포커스는 머리글로 옮깁니다.
+- **지금 코드 (M3, 2026-12-25)**: 이 절에서 `Prose`를 뺀 위젯과 `web_asset!`을 구현했습니다(공개 전).
+  - 위젯의 `ui!` 모양은 `crates/serge-core/src/widgets/content.rs`, 만들 때 고정하는 값은 `form.rs`의 `Form`, HTML 요소·속성·이름의 자리는 `shape.rs`의 표 하나입니다. SSR과 DOM이 그 표를 함께 읽어 같은 바이트를 냅니다(`crates/serge/tests/fixtures/content.html`을 두 쪽이 검사).
+  - 경고는 같은 글을 한 번만 냅니다. SSR과 빌드는 표준 오류에, 브라우저는 디버그 빌드의 콘솔에 씁니다. 릴리스 wasm에는 경고의 글이 들어가지 않습니다.
+  - 네이티브의 그리기와 AccessKit 트리는 `crates/serge/tests/content.rs`가 검사합니다. 사이트 fixture(`apps/serge-site`)의 문서 페이지는 이 위젯으로 쓰고, JS를 끈 Chrome에서 라이트·다크와 375px을 봅니다.
+  - `web_asset!`은 EXIF로 돌려진 JPEG의 너비와 높이를 바꿔 읽습니다(브라우저가 그리는 모양). `ico`와 글꼴·PDF 같은 파일은 크기 없이 URL만 가집니다.
 - **`Prose`**: `Prose { doc: page.body }`. 빌드 때만 도는 `serge-content`(네이티브 전용 크레이트, wasm에 들어가지 않음)가 Markdown과 TOML front matter로 만든 타입 있는 문서(`serge-core`의 문서 모델)를 그립니다.
   - 웹과 SSR은 문단(`<p>` 안의 strong·em·code·a), 목록, `<pre><code>`, 표, 이미지, 앵커가 있는 제목을 냅니다. 코드 블록은 빌드 때 하이라이팅한 토큰을 테마 토큰 클래스로 냅니다.
   - 이번 단계에서는 웹과 SSR 전용입니다. `Prose`와 문서 모델은 `serge-core`에 있어 모든 타깃에서 컴파일되고(`02-architecture.md` §2의 `serge-content`), 예외는 네이티브 창의 렌더러에만 해당합니다. 네이티브 창은 문서 제목을 이름으로 단 빈 자리 상자를 그리고, 개발 빌드는 한 번 경고합니다. 결정 기록은 `04-open-questions.md`에 있습니다.

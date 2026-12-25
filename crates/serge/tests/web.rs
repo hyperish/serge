@@ -235,6 +235,27 @@ fn mixed_text_and_content_attributes_follow_signals() {
     c.remove();
 }
 
+/// The checks of a development build read a property's value where it is
+/// written, not once more.
+#[wasm_bindgen_test]
+fn a_property_is_evaluated_once() {
+    let c = container();
+    let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+    let r = runs.clone();
+    let m = mount(&c, Scope::root(), move || {
+        let r = r.clone();
+        ui! {
+            View { role: Role::Region, label: { r.set(r.get() + 1); String::from("Part") } }
+        }
+    });
+    let part = c.first_element_child().unwrap();
+    assert_eq!(part.get_attribute("aria-label").as_deref(), Some("Part"));
+    assert_eq!(part.tag_name(), "SECTION");
+    assert_eq!(runs.get(), 1);
+    m.unmount();
+    c.remove();
+}
+
 /// What server rendering writes for `parity::Parity` (`tests/ssr.rs`).
 const PARITY: &str = include_str!("fixtures/parity.html");
 
