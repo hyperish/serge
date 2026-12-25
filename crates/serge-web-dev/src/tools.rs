@@ -15,6 +15,9 @@ use crate::Error;
 
 pub(crate) const TARGET: &str = "wasm32-unknown-unknown";
 
+/// The Pagefind that indexes a static site (`docs/02-architecture.md` §3).
+const PAGEFIND: &str = "1.6.0";
+
 /// Where tools are looked for and whether one may be installed.
 pub(crate) struct Tools {
     /// The folder `hyve` keeps tools in, one folder per package and version.
@@ -23,6 +26,7 @@ pub(crate) struct Tools {
     install: bool,
     /// The programs this runs, by the names `PATH` resolves.
     wasm_bindgen: PathBuf,
+    pagefind: PathBuf,
     cargo: PathBuf,
     rustc: PathBuf,
     rustup: PathBuf,
@@ -40,6 +44,7 @@ impl Tools {
             dir,
             install,
             wasm_bindgen: "wasm-bindgen".into(),
+            pagefind: "pagefind".into(),
             cargo: "cargo".into(),
             rustc: "rustc".into(),
             rustup: "rustup".into(),
@@ -90,39 +95,16 @@ impl Tools {
             "cargo install wasm-bindgen-cli{}",
             want.map(|v| format!(" --version ={v}")).unwrap_or_default()
         );
-        let fits = |said: &str| want.is_none_or(|w| said.split_whitespace().any(|t| t == w));
+        let fits = |said: &str| want.is_none_or(|w| says(said, w));
         let on_path = said_version(&self.wasm_bindgen);
         if on_path.as_deref().is_some_and(fits) {
             return Ok(self.wasm_bindgen.clone());
         }
-        if let (Some(want), Some(dir)) = (want, &self.dir) {
-            let root = dir.join(format!("wasm-bindgen-cli-{want}"));
-            let program = root
-                .join("bin")
-                .join(format!("wasm-bindgen{}", std::env::consts::EXE_SUFFIX));
-            if said_version(&program).as_deref().is_some_and(fits) {
-                return Ok(program);
-            }
-            if self.install {
-                if let Some(said) = &on_path {
-                    eprintln!(
-                        "hyve-serge: `wasm-bindgen` on PATH says {}, and this workspace uses wasm-bindgen {want}",
-                        said.trim()
-                    );
-                }
-                self.install_into(&root, dir, "wasm-bindgen-cli", want)?;
-                return match said_version(&program) {
-                    Some(said) if fits(&said) => Ok(program),
-                    said => Err(Error::new(format!(
-                        "`wasm-bindgen-cli` {want} was installed into {}, but `wasm-bindgen` there {}",
-                        root.display(),
-                        match said {
-                            Some(said) => format!("says {}", said.trim()),
-                            None => "could not be run".into(),
-                        }
-                    ))),
-                };
-            }
+        if let Some(want) = want
+            && let Some(program) =
+                self.kept("wasm-bindgen-cli", "wasm-bindgen", want, on_path.as_deref())?
+        {
+            return Ok(program);
         }
         Err(match (on_path, want) {
             (Some(said), Some(want)) => Error::new(format!(
@@ -132,6 +114,74 @@ impl Tools {
             .hint(hint),
             _ => Error::new("`wasm-bindgen` is not installed").hint(hint),
         })
+    }
+
+    /// The `pagefind` that indexes a static site: exactly [`PAGEFIND`], as
+    /// its files and the search page's script go together. Found, or
+    /// installed, as `wasm-bindgen` is.
+    pub(crate) fn pagefind(&self) -> Result<PathBuf, Error> {
+        let on_path = said_version(&self.pagefind);
+        if on_path.as_deref().is_some_and(|said| says(said, PAGEFIND)) {
+            return Ok(self.pagefind.clone());
+        }
+        if let Some(program) = self.kept("pagefind", "pagefind", PAGEFIND, on_path.as_deref())? {
+            return Ok(program);
+        }
+        let message = match on_path {
+            Some(said) => format!(
+                "the site's search needs Pagefind {PAGEFIND}, but `pagefind --version` says {}",
+                said.trim()
+            ),
+            None => format!("the site's search needs Pagefind {PAGEFIND}, which is not installed"),
+        };
+        Err(Error::new(message).hint(format!(
+            "cargo install pagefind --version ={PAGEFIND} --locked"
+        )))
+    }
+
+    /// The program `name` of `package` `want` in `hyve`'s folder, installed
+    /// there first if that is allowed. `None` when it is not there and may
+    /// not be installed. `on_path` is what another version on `PATH` says.
+    fn kept(
+        &self,
+        package: &str,
+        name: &str,
+        want: &str,
+        on_path: Option<&str>,
+    ) -> Result<Option<PathBuf>, Error> {
+        let Some(dir) = &self.dir else {
+            return Ok(None);
+        };
+        let root = dir.join(format!("{package}-{want}"));
+        let program = root
+            .join("bin")
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let fits = |said: Option<String>| said.is_some_and(|said| says(&said, want));
+        if fits(said_version(&program)) {
+            return Ok(Some(program));
+        }
+        if !self.install {
+            return Ok(None);
+        }
+        if let Some(said) = on_path {
+            eprintln!(
+                "hyve-serge: `{name}` on PATH says {}, and this workspace uses {name} {want}",
+                said.trim()
+            );
+        }
+        self.install_into(&root, dir, package, want)?;
+        let said = said_version(&program);
+        if fits(said.clone()) {
+            return Ok(Some(program));
+        }
+        Err(Error::new(format!(
+            "`{package}` {want} was installed into {}, but `{name}` there {}",
+            root.display(),
+            match said {
+                Some(said) => format!("says {}", said.trim()),
+                None => "could not be run".into(),
+            }
+        )))
     }
 
     /// `cargo install <package> --version =<version> --locked --root <root>`,
@@ -181,6 +231,11 @@ impl Tools {
             Err(failed("`cargo install` failed; its output is above".into()))
         }
     }
+}
+
+/// Whether what a program says of itself has the version `want`.
+fn says(said: &str, want: &str) -> bool {
+    said.split_whitespace().any(|t| t == want)
 }
 
 /// What `<program> --version` prints, if the program can be run.
@@ -239,6 +294,7 @@ mod tests {
             dir: Some(dir.join("kept")),
             install,
             wasm_bindgen: dir.join("on-path").join("wasm-bindgen"),
+            pagefind: dir.join("on-path").join("pagefind"),
             cargo: dir.join("cargo"),
             rustc: dir.join("rustc"),
             rustup: dir.join("rustup"),
@@ -302,6 +358,7 @@ mod tests {
             dir: tools.dir.clone(),
             install: tools.install,
             wasm_bindgen: tools.wasm_bindgen.clone(),
+            pagefind: tools.pagefind.clone(),
             cargo: tools.cargo.clone(),
             rustc: tools.rustc.clone(),
             rustup: tools.rustup.clone(),
@@ -374,6 +431,34 @@ mod tests {
                 dir.join("kept/wasm-bindgen-cli-0.2.130").display()
             )
         );
+    }
+
+    #[test]
+    fn pagefind_is_used_at_its_version_only() {
+        let dir = temp();
+        let tools = tools(&dir, false, "0");
+        let none = tools.pagefind().unwrap_err();
+        assert_eq!(
+            none.message,
+            format!("the site's search needs Pagefind {PAGEFIND}, which is not installed")
+        );
+        let hint = format!("cargo install pagefind --version ={PAGEFIND} --locked");
+        assert_eq!(none.hint, Some(hint));
+        script(&dir.join("on-path/pagefind"), "echo pagefind 1.5.0");
+        let other = tools.pagefind().unwrap_err().message;
+        assert!(
+            other.ends_with("`pagefind --version` says pagefind 1.5.0"),
+            "{other}"
+        );
+        let kept = dir.join(format!("kept/pagefind-{PAGEFIND}/bin/pagefind"));
+        script(&kept, &format!("echo pagefind {PAGEFIND}"));
+        assert_eq!(tools.pagefind().unwrap(), kept);
+        script(
+            &dir.join("on-path/pagefind"),
+            &format!("echo pagefind {PAGEFIND}"),
+        );
+        assert_eq!(tools.pagefind().unwrap(), dir.join("on-path/pagefind"));
+        assert_eq!(log(&dir), "");
     }
 
     #[test]

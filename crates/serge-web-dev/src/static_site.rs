@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use serge_router::Delivery;
 use serge_web_ssr::export::ExportResult;
@@ -21,6 +22,9 @@ pub(crate) const MARKER: &str = "# Written by hyve-serge build: a serge static e
 /// How many `_headers` rules and `_redirects` lines Cloudflare Pages reads.
 const MAX_HEADER_RULES: usize = 100;
 const MAX_REDIRECTS: usize = 2_000;
+
+/// Where the search index goes in the site.
+const SEARCH_DIR: &str = "pagefind";
 
 fn failed(e: impl std::fmt::Display) -> Error {
     Error::new(format!("writing the static site: {e}"))
@@ -85,7 +89,68 @@ pub(crate) fn files(input: &Input<'_>) -> Result<BTreeMap<String, Vec<u8>>, Erro
         redirects(input.result, trailing)?.into_bytes(),
     )?;
     put("_headers".into(), headers(input.package)?.into_bytes())?;
+    if input.site.search {
+        for name in out.keys() {
+            if name == "pagefind.html" || name.starts_with(&format!("{SEARCH_DIR}/")) {
+                return Err(failed(format!(
+                    "`{name}` is at `/{SEARCH_DIR}`, where the search index goes; give the page or the public file another address"
+                )));
+            }
+        }
+        if !crate::links::marks_a_body(&out) {
+            return Err(failed("`search` is on, but no page says what to index").hint(
+                "mark the widget with the document: `Prose { doc: page.body, web::data_pagefind_body: \"\" }`",
+            ));
+        }
+    }
+    let mut drawn_later = BTreeSet::new();
+    if input.result.not_found == Delivery::Csr {
+        drawn_later.insert("404.html".to_owned());
+    }
+    for route in &input.result.routes {
+        if route.delivery == Delivery::Csr {
+            drawn_later.insert(route_file(&route.pattern, trailing).map_err(failed)?);
+        }
+    }
+    crate::links::check(&crate::links::Check {
+        site: input.site,
+        files: &out,
+        redirects: input
+            .result
+            .pages
+            .iter()
+            .filter_map(|p| p.path.as_ref().map(|to| (to, &p.redirect_from)))
+            .flat_map(|(to, from)| {
+                from.iter()
+                    .map(|from| (from.clone(), url_path(to, trailing)))
+            })
+            .collect(),
+        drawn_later,
+    })?;
     Ok(out)
+}
+
+/// Writes the search index of the site in `dir` with the `pagefind`
+/// program, whose version [`crate::tools`] checked.
+pub(crate) fn index(program: &Path, dir: &Path) -> Result<(), Error> {
+    let out = Command::new(program)
+        .arg("--site")
+        .arg(dir)
+        .args(["--output-subdir", SEARCH_DIR])
+        // Its settings are these, not those of a file or a variable that
+        // happens to be here.
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| failed(format!("running {}: {e}", program.display())))?;
+    if !out.status.success() || !dir.join(SEARCH_DIR).join("pagefind.js").is_file() {
+        return Err(failed(format!(
+            "Pagefind could not index the site:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )));
+    }
+    Ok(())
 }
 
 /// What a static host cannot serve (§3.6 "거절하는 라우트"): it renders
@@ -278,10 +343,14 @@ fn headers(package: &str) -> Result<String, Error> {
 }
 
 /// Writes `files` as the folder `out`, replacing what a previous export
-/// wrote there. Built next to it and swapped in, so a failed export leaves
-/// the old folder. Files are `0644` and folders `0755` on Unix, readable by
-/// a server running as another user.
-pub(crate) fn write(out: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), Error> {
+/// wrote there. Built next to it, given to `finish` to add to, and swapped
+/// in, so a failed export leaves the old folder. Files are `0644` and
+/// folders `0755` on Unix, readable by a server running as another user.
+pub(crate) fn write(
+    out: &Path,
+    files: &BTreeMap<String, Vec<u8>>,
+    finish: impl FnOnce(&Path) -> Result<(), Error>,
+) -> Result<(), Error> {
     if out.exists() {
         let empty = fs::read_dir(out).map_err(failed)?.next().is_none();
         let ours = fs::read_to_string(out.join("_headers")).is_ok_and(|h| h.starts_with(MARKER));
@@ -307,17 +376,10 @@ pub(crate) fn write(out: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(),
             fs::create_dir_all(dir).map_err(failed)?;
         }
         fs::write(&path, bytes).map_err(failed)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).map_err(failed)?;
-        }
     }
+    finish(fresh.path())?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(fresh.path(), fs::Permissions::from_mode(0o755)).map_err(failed)?;
-    }
+    readable(fresh.path()).map_err(failed)?;
     let fresh = fresh.keep();
     let old = tempfile::Builder::new()
         .prefix(".serge-site-old-")
@@ -335,6 +397,22 @@ pub(crate) fn write(out: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(),
         return Err(failed(e));
     }
     drop(old);
+    Ok(())
+}
+
+/// Sets the modes of `dir` and everything in it.
+#[cfg(unix)]
+fn readable(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            readable(&entry.path())?;
+        } else {
+            fs::set_permissions(entry.path(), fs::Permissions::from_mode(0o644))?;
+        }
+    }
     Ok(())
 }
 
@@ -468,6 +546,8 @@ mod tests {
         let site = Site {
             origin: "https://a.co".into(),
             trailing_slash: false,
+            link_hosts: None,
+            search: false,
         };
         let bundle_dir = tempfile::tempdir().unwrap();
         // An empty verified bundle is enough: the refusal comes first.
@@ -507,10 +587,10 @@ mod tests {
         let mut files = BTreeMap::new();
         files.insert("_headers".to_owned(), format!("{MARKER}\n").into_bytes());
         files.insert("docs/a.html".to_owned(), b"a".to_vec());
-        write(&out, &files).unwrap();
+        write(&out, &files, |_| Ok(())).unwrap();
         files.remove("docs/a.html");
         files.insert("index.html".to_owned(), b"i".to_vec());
-        write(&out, &files).unwrap();
+        write(&out, &files, |_| Ok(())).unwrap();
         assert!(!out.join("docs/a.html").exists(), "the old export is gone");
         assert_eq!(std::fs::read(out.join("index.html")).unwrap(), b"i");
         let leftovers: Vec<_> = std::fs::read_dir(dir.path())
@@ -525,10 +605,13 @@ mod tests {
             assert_eq!(mode(&out), 0o755);
             assert_eq!(mode(&out.join("index.html")), 0o644);
         }
+        let failed = write(&out, &BTreeMap::new(), |_| Err(Error::new("no index")));
+        assert_eq!(failed.unwrap_err().message, "no index");
+        assert!(out.join("index.html").is_file(), "the old site stays");
         let other = dir.path().join("mine");
         std::fs::create_dir(&other).unwrap();
         std::fs::write(other.join("notes.txt"), "keep").unwrap();
-        assert!(write(&other, &files).is_err());
+        assert!(write(&other, &files, |_| Ok(())).is_err());
         assert_eq!(
             std::fs::read_to_string(other.join("notes.txt")).unwrap(),
             "keep"

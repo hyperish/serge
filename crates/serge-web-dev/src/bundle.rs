@@ -61,6 +61,10 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;
+        // `.gitignore`, `.DS_Store`: about the folder, not files of the app.
+        if e.file_name().as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
         let target = to.join(e.file_name());
         if e.file_type()?.is_symlink() {
             return Err(std::io::Error::new(

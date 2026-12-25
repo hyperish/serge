@@ -76,6 +76,18 @@ fn targets_link_only_their_stack() {
     );
 }
 
+/// An app's pages are compiled by its build script: neither its wasm nor
+/// its program has the compiler.
+#[test]
+fn the_markdown_compiler_is_in_no_program() {
+    let compiler = &["serge-content", "pulldown-cmark", "syntect"];
+    for package in ["serge", "serge-site", "serge-playground"] {
+        for target in [None, Some("wasm32-unknown-unknown")] {
+            none_of(&tree(package, target), compiler, package);
+        }
+    }
+}
+
 /// The window, renderers and layout stacks of the `native` feature.
 const NATIVE_STACK: &[&str] = &[
     "taffy",

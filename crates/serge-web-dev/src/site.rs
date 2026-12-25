@@ -14,6 +14,12 @@ pub struct Site {
     /// `docs/index.html` and its canonical address as `/docs/`; by default
     /// `docs.html` and `/docs` (`docs/03-adapters-and-pipeline.md` §3.6).
     pub trailing_slash: bool,
+    /// `link_hosts = ["github.com"]`: the only other hosts a page may link
+    /// to. Any host when it is not written.
+    pub link_hosts: Option<Vec<String>>,
+    /// `search = true`: the static export has a Pagefind index of its
+    /// documents under `/pagefind/`.
+    pub search: bool,
 }
 
 /// The app's `site` table, if it has one.
@@ -30,15 +36,29 @@ pub fn site(package: &Package) -> Result<Option<Site>, Error> {
     };
     let table = value.as_object().ok_or_else(|| bad("must be a table"))?;
     for key in table.keys() {
-        if key != "origin" && key != "trailing_slash" {
+        if !["origin", "trailing_slash", "link_hosts", "search"].contains(&key.as_str()) {
             return Err(bad(&format!("has an unknown key `{key}`")));
         }
     }
-    let trailing_slash = match table.get("trailing_slash") {
-        None => false,
+    let flag = |key: &str| match table.get(key) {
+        None => Ok(false),
         Some(v) => v
             .as_bool()
-            .ok_or_else(|| bad("`trailing_slash` must be `true` or `false`"))?,
+            .ok_or_else(|| bad(&format!("`{key}` must be `true` or `false`"))),
+    };
+    let link_hosts = match table.get("link_hosts") {
+        None => None,
+        Some(hosts) => {
+            let hosts = hosts.as_array().map(|hosts| {
+                hosts
+                    .iter()
+                    .map(|h| h.as_str().filter(|h| is_host(h)).map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            });
+            Some(hosts.flatten().ok_or_else(|| {
+                bad("`link_hosts` must be a list of host names (`[\"github.com\"]`)")
+            })?)
+        }
     };
     let origin = table
         .get("origin")
@@ -46,7 +66,9 @@ pub fn site(package: &Package) -> Result<Option<Site>, Error> {
         .ok_or_else(|| bad("needs `origin`, the site's canonical address"))?;
     Ok(Some(Site {
         origin: parse_origin(origin).map_err(|why| bad(&format!("origin `{origin}` {why}")))?,
-        trailing_slash,
+        trailing_slash: flag("trailing_slash")?,
+        link_hosts,
+        search: flag("search")?,
     }))
 }
 
@@ -65,6 +87,13 @@ fn parse_origin(origin: &str) -> Result<String, &'static str> {
         return Err("must be only a scheme and a host, with no path, query or user");
     }
     Ok(origin.trim_end_matches('/').to_owned())
+}
+
+/// `docs.rs`: no scheme, port or path, in lowercase.
+fn is_host(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b))
 }
 
 #[cfg(test)]
@@ -107,6 +136,18 @@ mod tests {
     }
 
     #[test]
+    fn hosts_and_search_are_read() {
+        let read = |v| site(&package(v)).unwrap().unwrap();
+        let bare = read(serde_json::json!({ "origin": "https://a.co" }));
+        assert_eq!((bare.link_hosts, bare.search), (None, false));
+        let full = read(
+            serde_json::json!({ "origin": "https://a.co", "link_hosts": ["docs.rs"], "search": true }),
+        );
+        assert_eq!(full.link_hosts.unwrap(), ["docs.rs"]);
+        assert!(full.search);
+    }
+
+    #[test]
     fn other_values_are_errors_that_say_what_to_write() {
         for bad in [
             serde_json::json!("https://hyperish.co"),
@@ -116,6 +157,10 @@ mod tests {
             serde_json::json!({ "origin": "https://" }),
             serde_json::json!({ "origin": "https://a.co", "base": "/" }),
             serde_json::json!({ "origin": "https://a.co", "trailing_slash": "yes" }),
+            serde_json::json!({ "origin": "https://a.co", "search": "pagefind" }),
+            serde_json::json!({ "origin": "https://a.co", "link_hosts": "docs.rs" }),
+            serde_json::json!({ "origin": "https://a.co", "link_hosts": ["https://docs.rs"] }),
+            serde_json::json!({ "origin": "https://a.co", "link_hosts": ["Docs.rs"] }),
         ] {
             let e = site(&package(bad.clone())).unwrap_err();
             assert!(e.to_string().contains("site = { origin"), "{bad}: {e}");

@@ -11,6 +11,7 @@
 
 mod bundle;
 mod exporter;
+mod links;
 mod pages;
 mod production;
 mod public;
