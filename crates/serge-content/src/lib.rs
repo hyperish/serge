@@ -621,6 +621,10 @@ fn remove_others(dir: &Path, keep: &BTreeSet<PathBuf>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
+        // Another run of the script may be writing it (`write_if_new`).
+        if entry.file_name().as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
         if entry.file_type()?.is_dir() {
             remove_others(&path, keep)?;
             if std::fs::read_dir(&path)?.next().is_none() {
@@ -691,6 +695,11 @@ mod tests {
         write_images(dir.path(), &[image("b.png", "b")]).unwrap();
         assert_eq!(modified(&at("b.png")), old);
         assert!(!at("docs").exists());
+
+        // Nor is what another run is writing at the same time.
+        std::fs::write(at(".b.png.7"), "half").unwrap();
+        write_images(dir.path(), &[]).unwrap();
+        assert!(at(".b.png.7").exists() && !at("b.png").exists());
 
         // A folder of the app's own is not touched.
         let other = tempfile::tempdir().unwrap();
