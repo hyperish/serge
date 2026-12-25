@@ -649,3 +649,56 @@ fn write_if_new(path: &Path, bytes: &[u8]) -> Result<bool, String> {
     std::fs::rename(&fresh, path).map_err(failed)?;
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copied_images_follow_the_pages_and_leave_other_files_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.png");
+        std::fs::write(&source, "a").unwrap();
+        let image = |to: &str, bytes: &str| Image {
+            from: source.clone(),
+            to: to.into(),
+            bytes: bytes.into(),
+        };
+        let at = |name: &str| dir.path().join(IMAGES).join(name);
+        let modified = |path: &Path| std::fs::metadata(path).unwrap().modified().unwrap();
+
+        // A package without images gets no folder.
+        write_images(dir.path(), &[]).unwrap();
+        assert!(!dir.path().join("web").exists());
+
+        write_images(dir.path(), &[image("docs/a.png", "a"), image("b.png", "b")]).unwrap();
+        assert_eq!(std::fs::read(at("docs/a.png")).unwrap(), b"a");
+        assert_eq!(modified(&at("docs/a.png")), modified(&source));
+        let ignored = std::fs::read_to_string(at(".gitignore")).unwrap();
+        assert!(
+            ignored.starts_with(MARKER) && ignored.ends_with("\n*\n"),
+            "{ignored}"
+        );
+
+        // The same again writes nothing; what no page shows goes, with the
+        // folder it leaves empty.
+        let old = std::time::SystemTime::UNIX_EPOCH;
+        let file = std::fs::File::options()
+            .write(true)
+            .open(at("b.png"))
+            .unwrap();
+        file.set_modified(old).unwrap();
+        write_images(dir.path(), &[image("b.png", "b")]).unwrap();
+        assert_eq!(modified(&at("b.png")), old);
+        assert!(!at("docs").exists());
+
+        // A folder of the app's own is not touched.
+        let other = tempfile::tempdir().unwrap();
+        let theirs = other.path().join(IMAGES).join("mine.png");
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        std::fs::write(&theirs, "mine").unwrap();
+        let refused = write_images(other.path(), &[image("b.png", "b")]).unwrap_err();
+        assert!(refused.contains("`web/content/` holds files"), "{refused}");
+        assert_eq!(std::fs::read(theirs).unwrap(), b"mine");
+    }
+}
