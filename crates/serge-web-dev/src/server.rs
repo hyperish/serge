@@ -1,12 +1,15 @@
-//! The dev server: static files with SPA fallback, a proxy for the API
-//! prefix, and live reload (server-sent events) — std only, one thread per
-//! connection, HTTP/1.1 with `Connection: close`.
+//! The dev server: static files with SPA fallback, the pages an app exports
+//! ([`crate::dev`]), a proxy for the API prefix, and live reload (server-sent
+//! events) — std only, one thread per connection, HTTP/1.1 with
+//! `Connection: close`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use crate::dev::{DevBuild, DevPages};
 
 const RELOAD_SCRIPT: &str = r#"<script>
 (() => {
@@ -77,14 +80,21 @@ pub struct DevServer {
 #[derive(Debug)]
 enum Files {
     Directory(PathBuf),
-    Build(tempfile::TempDir),
+    Build(DevBuild),
 }
 
 impl Files {
     fn path(&self) -> &Path {
         match self {
             Self::Directory(dir) => dir,
-            Self::Build(dir) => dir.path(),
+            Self::Build(build) => build.dir(),
+        }
+    }
+
+    fn pages(&self) -> Option<&DevPages> {
+        match self {
+            Self::Directory(_) => None,
+            Self::Build(build) => build.pages(),
         }
     }
 }
@@ -107,7 +117,7 @@ impl DevServer {
     /// workspace and app even when the output directory changes on rebuild.
     pub fn development(
         listener: TcpListener,
-        build: tempfile::TempDir,
+        build: DevBuild,
         proxy: Option<Proxy>,
         namespace: u64,
     ) -> std::io::Result<Self> {
@@ -130,10 +140,10 @@ impl DevServer {
             .name("serge-dev-server".into())
             .spawn(move || {
                 for stream in listener.incoming().flatten() {
-                    let dir = current.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let files = current.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     let (proxy, r) = (proxy.clone(), r.clone());
                     std::thread::spawn(move || {
-                        let _ = handle(stream, dir.path(), proxy.as_ref().as_ref(), &r, namespace);
+                        let _ = handle(stream, &files, proxy.as_ref().as_ref(), &r, namespace);
                     });
                 }
             })?;
@@ -146,7 +156,7 @@ impl DevServer {
 
     /// Activates one successful build. Readers of the previous directory keep
     /// it alive until their response completes.
-    pub fn replace(&self, build: tempfile::TempDir) {
+    pub fn replace(&self, build: DevBuild) {
         *self.files.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(Files::Build(build));
         self.reload.reload();
     }
@@ -277,17 +287,20 @@ fn file_for(dir: &Path, url_path: &str) -> Option<PathBuf> {
     out.is_file().then_some(out)
 }
 
+/// Answers with the page `html`, which gets the reload script and the
+/// session `dev_signal` keeps its values under.
+fn serve_page(s: &TcpStream, status: &str, html: &str, namespace: u64) -> std::io::Result<()> {
+    let marker = format!(r#"<meta name="serge-dev-session" content="dev-{namespace:016x}">"#);
+    let html = match html.rfind("</body>") {
+        Some(i) => format!("{}{marker}{RELOAD_SCRIPT}\n{}", &html[..i], &html[i..]),
+        None => format!("{html}{marker}{RELOAD_SCRIPT}"),
+    };
+    respond(s, status, "text/html; charset=utf-8", html.as_bytes())
+}
+
 fn serve_index(s: &TcpStream, dir: &Path, namespace: u64) -> std::io::Result<()> {
     match std::fs::read_to_string(dir.join("index.html")) {
-        Ok(html) => {
-            let marker =
-                format!(r#"<meta name="serge-dev-session" content="dev-{namespace:016x}">"#);
-            let html = match html.rfind("</body>") {
-                Some(i) => format!("{}{marker}{RELOAD_SCRIPT}\n{}", &html[..i], &html[i..]),
-                None => format!("{html}{marker}{RELOAD_SCRIPT}"),
-            };
-            respond(s, "200 OK", "text/html; charset=utf-8", html.as_bytes())
-        }
+        Ok(html) => serve_page(s, "200 OK", &html, namespace),
         Err(_) => respond(
             s,
             "503 Service Unavailable",
@@ -299,7 +312,7 @@ fn serve_index(s: &TcpStream, dir: &Path, namespace: u64) -> std::io::Result<()>
 
 fn handle(
     stream: TcpStream,
-    dir: &Path,
+    files: &Files,
     proxy: Option<&Proxy>,
     reload: &Reload,
     namespace: u64,
@@ -322,20 +335,37 @@ fn handle(
     if req.method != "GET" && req.method != "HEAD" {
         return respond(&stream, "405 Method Not Allowed", "text/plain", b"");
     }
-    if path == "/" || path == "/index.html" {
-        return serve_index(&stream, dir, namespace);
+    let (dir, pages) = (files.path(), files.pages());
+    let path = if path == "/index.html" {
+        "/"
+    } else {
+        path.as_str()
+    };
+    if let Some(html) = pages.and_then(|p| p.exported(path)) {
+        return serve_page(&stream, "200 OK", html, namespace);
     }
-    match file_for(dir, &path).or_else(|| asset_for(dir, &path)) {
+    // `/` is a page, never the folder's own `index.html`.
+    let file = (path != "/")
+        .then(|| file_for(dir, path).or_else(|| asset_for(dir, path)))
+        .flatten();
+    match file {
         Some(f) => {
             let body = std::fs::read(&f)?;
             respond(&stream, "200 OK", content_type(&f), &body)
         }
         // A file-like path that does not exist is a 404; anything else is a
-        // route of the app (SPA fallback).
-        None if Path::new(&path).extension().is_some() => {
+        // route of the app (SPA fallback), or not found when the export
+        // says which routes there are.
+        None if Path::new(path).extension().is_some() => {
             respond(&stream, "404 Not Found", "text/plain", b"not found")
         }
-        None => serve_index(&stream, dir, namespace),
+        None => match pages {
+            Some(pages) => {
+                let (status, html) = pages.fallback(path);
+                serve_page(&stream, status, html, namespace)
+            }
+            None => serve_index(&stream, dir, namespace),
+        },
     }
 }
 

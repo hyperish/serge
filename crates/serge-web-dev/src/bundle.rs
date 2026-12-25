@@ -2,8 +2,9 @@
 //! then `wasm-bindgen --target web`, then `index.html` and the app's
 //! `web/` assets.
 
+use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus, Stdio};
 
 use crate::tools::{TARGET, Tools};
 use crate::{Error, Package, Workspace};
@@ -92,18 +93,34 @@ pub(crate) fn build_wasm(
     opts: &BuildOptions,
     build_id: Option<&str>,
 ) -> Result<Bundle, Error> {
+    let wasm = compile(ws, package, opts, build_id, None)?;
+    bundle(ws, package, opts, build_id, &wasm)
+}
+
+/// Compiles the app's library for the browser; returns the wasm. With
+/// `host`, the target of this computer, the same `cargo build` also builds
+/// the library for it, which exports the app's pages: Cargo compiles the two
+/// side by side, where two runs would wait for each other.
+pub(crate) fn compile(
+    ws: &Workspace,
+    package: &Package,
+    opts: &BuildOptions,
+    build_id: Option<&str>,
+    host: Option<&str>,
+) -> Result<PathBuf, Error> {
     let lib = package.lib_name.as_deref().filter(|_| package.cdylib).ok_or_else(|| {
         Error::new(format!("`{}` has no `cdylib` library to run in the browser", package.name))
             .hint("add `[lib] crate-type = [\"cdylib\", \"rlib\"]` and a `#[wasm_bindgen(start)]` function")
     })?;
 
-    // 1. The wasm module.
-    let tools = Tools::from_env();
-    tools.ensure_target(&ws.root)?;
+    Tools::from_env().ensure_target(&ws.root)?;
     let mut cargo = Command::new("cargo");
     cargo
         .args(["build", "--lib", "--target", TARGET, "-p", &package.name])
         .current_dir(&ws.root);
+    if let Some(host) = host {
+        cargo.args(["--target", host]);
+    }
     if let Some(id) = build_id {
         cargo.env("SERGE_BUILD_ID", id);
     } else {
@@ -115,24 +132,85 @@ pub(crate) fn build_wasm(
     if !opts.features.is_empty() {
         cargo.arg("--features").arg(opts.features.join(","));
     }
-    let status = cargo
-        .status()
-        .map_err(|e| Error::new(format!("could not run cargo: {e}")))?;
+    // A terminal keeps Cargo's own output, with its progress.
+    let status = if host.is_some() && !std::io::stderr().is_terminal() {
+        said_once(&mut cargo)
+    } else {
+        cargo.status()
+    };
+    let status = status.map_err(|e| Error::new(format!("could not run cargo: {e}")))?;
     if !status.success() {
-        return Err(
-            Error::new(format!("building `{}` for the web failed", package.name)).hint(format!(
-                "is the target installed? `rustup target add {TARGET}`"
-            )),
-        );
+        return Err(Error::new(format!(
+            "building `{}` for the web{} failed",
+            package.name,
+            host.map_or("", |_| " and, to export its pages, for this computer")
+        ))
+        .hint(format!(
+            "is the target installed? `rustup target add {TARGET}`"
+        )));
     }
-    let wasm = ws
+    Ok(ws
         .target_dir
         .join(TARGET)
         .join(if opts.release { "release" } else { "debug" })
-        .join(format!("{lib}.wasm"));
+        .join(format!("{lib}.wasm")))
+}
 
-    // 2. JS bindings, with the exact wasm-bindgen of the lockfile.
-    let wasm_bindgen = tools.wasm_bindgen(ws.locked_wasm_bindgen().as_deref())?;
+/// Runs a `cargo` that builds for two targets, without what it says twice.
+fn said_once(cargo: &mut Command) -> std::io::Result<ExitStatus> {
+    let mut child = cargo.stderr(Stdio::piped()).spawn()?;
+    if let Some(said) = child.stderr.take() {
+        without_repeats(BufReader::new(said), &mut std::io::stderr())?;
+    }
+    child.wait()
+}
+
+/// Copies what Cargo says, leaving out a build script's failure it has said
+/// already. An app's build script runs for each target, so a mistake in a
+/// page of `content/` fails both the same way. Cargo itself says an error of
+/// the compiler once.
+fn without_repeats(mut from: impl BufRead, to: &mut impl Write) -> std::io::Result<()> {
+    const FAILED: &[u8] = b"failed to run custom build command";
+    let mut failures: Vec<Vec<u8>> = Vec::new();
+    let mut failure: Option<Vec<u8>> = None;
+    loop {
+        let mut line = Vec::new();
+        let end = from.read_until(b'\n', &mut line)? == 0;
+        // Its causes and what the script printed are indented below it.
+        let below =
+            matches!(line.first(), Some(b' ' | b'\n' | b'\r')) || line.starts_with(b"Caused by:");
+        if let Some(failure) = failure.as_mut().filter(|_| below) {
+            failure.extend(line);
+            continue;
+        }
+        if let Some(failure) = failure.take()
+            && !failures.contains(&failure)
+        {
+            to.write_all(&failure)?;
+            failures.push(failure);
+        }
+        if end {
+            return to.flush();
+        }
+        if line.windows(FAILED.len()).any(|w| w == FAILED) {
+            failure = Some(line);
+        } else {
+            to.write_all(&line)?;
+        }
+    }
+}
+
+/// The bundle of a compiled `wasm`: its bindings, the page and the app's
+/// files.
+pub(crate) fn bundle(
+    ws: &Workspace,
+    package: &Package,
+    opts: &BuildOptions,
+    build_id: Option<&str>,
+    wasm: &Path,
+) -> Result<Bundle, Error> {
+    // 1. JS bindings, with the exact wasm-bindgen of the lockfile.
+    let wasm_bindgen = Tools::from_env().wasm_bindgen(ws.locked_wasm_bindgen().as_deref())?;
     let dir = opts
         .out_dir
         .clone()
@@ -148,14 +226,14 @@ pub(crate) fn build_wasm(
             "--out-dir",
         ])
         .arg(&dir)
-        .arg(&wasm)
+        .arg(wasm)
         .status()
         .map_err(|e| Error::new(format!("could not run wasm-bindgen: {e}")))?;
     if !status.success() {
         return Err(Error::new("wasm-bindgen failed"));
     }
 
-    // 3. The page and assets: the app's `web/` folder wins.
+    // 2. The page and assets: the app's `web/` folder wins.
     let web = package.dir.join("web");
     let public = crate::public::files(package)?;
     crate::public::check(&public, [])?;
@@ -163,7 +241,7 @@ pub(crate) fn build_wasm(
     if web.is_dir() {
         copy_dir(&web, &dir).map_err(|e| Error::new(format!("copying {}: {e}", web.display())))?;
     }
-    // 4. `public/` at its own addresses, for the dev server (a production
+    // 3. `public/` at its own addresses, for the dev server (a production
     // build writes them itself, unhashed, next to its pages).
     if build_id.is_none() {
         for (name, bytes) in &public {
@@ -184,4 +262,38 @@ pub(crate) fn build_wasm(
         .map_err(|e| Error::new(format!("writing index.html: {e}")))?;
     }
     Ok(Bundle { dir, site: None })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_repeats;
+
+    #[test]
+    fn a_build_script_that_fails_for_both_targets_is_said_once() {
+        let failure = |why: &str| {
+            format!(
+                "error: failed to run custom build command for `site v0.1.0 (/w/site)`\n\nCaused by:\n  process didn't exit successfully: `/w/target/debug/build/site/build_script_build` (exit status: 1)\n  --- stderr\n  Error: {why}\n"
+            )
+        };
+        let waiting = "warning: build failed, waiting for other jobs to finish...\n";
+        let said = |text: &str| {
+            let mut out = Vec::new();
+            without_repeats(text.as_bytes(), &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let (one, other) = (failure("a level 1 heading"), failure("no title"));
+        let start = "   Compiling site v0.1.0 (/w/site)\n";
+        assert_eq!(
+            said(&format!("{start}{one}{waiting}{one}")),
+            format!("{start}{one}{waiting}")
+        );
+        // Two different failures, and lines that only look alike, stay.
+        for all in [
+            format!("{one}{waiting}{other}"),
+            format!("{start}{start}{waiting}"),
+            "no line end".to_owned(),
+        ] {
+            assert_eq!(said(&all), all);
+        }
+    }
 }

@@ -1,10 +1,11 @@
 //! Builds in an isolated staging directory. Content-addressed files and pages
 //! for a unique build are installed before the manifest is atomically replaced.
-use crate::exporter::{Exported as Answer, Exporter};
-use crate::pages;
+use crate::exporter::{
+    Exported as Answer, Exporter, export_request, generated_assets, strings, stylesheet_asset,
+};
+use crate::pages::{self, Served};
 use crate::{BuildOptions, Bundle, Error, Package, Workspace};
-use serge_router::Delivery;
-use serge_web_ssr::export::{self, ExportRequest, ExportResult};
+use serge_web_ssr::export::ExportResult;
 use serge_web_ssr::{
     Pattern, SergeAsset, SergeBundleManifest, SergeRoute, VerifiedBundle, digest, media_type,
 };
@@ -14,10 +15,6 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
-
-/// The name `serge.css` has among the bundle's assets
-/// (`/assets/<sha256>/serge.css`).
-const STYLESHEET: &str = "serge.css";
 
 fn failed(e: impl std::fmt::Display) -> Error {
     Error::new(format!("building production bundle: {e}"))
@@ -272,22 +269,6 @@ fn check_assets<'a>(
     Ok(())
 }
 
-fn strings(package: &Package, key: &str) -> Result<Vec<String>, Error> {
-    let Some(value) = package.delivery.get(key) else {
-        return Ok(Vec::new());
-    };
-    value
-        .as_array()
-        .ok_or_else(|| failed(format!("{key} must be an array of paths")))?
-        .iter()
-        .map(|s| {
-            s.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| failed(format!("invalid {key} path")))
-        })
-        .collect()
-}
-
 /// What [`routes`] gives the bundle.
 struct Exported {
     routes: Vec<SergeRoute>,
@@ -345,14 +326,7 @@ fn routes(
         return only_shell(stage);
     };
     let generated = tempfile::tempdir_in(stage).map_err(failed)?;
-    let request = ExportRequest {
-        version: export::VERSION,
-        ssg: ssg.clone(),
-        ssr: ssr.clone(),
-        origin: site.as_ref().map(|s| s.origin.clone()),
-        assets_dir: generated.path().to_str().map(str::to_owned),
-        trailing_slash: site.as_ref().is_some_and(|s| s.trailing_slash),
-    };
+    let request = export_request(package, generated.path())?;
     match exporter.run(package, &request, stage)? {
         None if required => Err(needs_exporter()),
         None => only_shell(stage),
@@ -368,103 +342,35 @@ fn routes(
             })
         }
         Some(Answer::V2(result)) => {
-            // Every page links the app's `serge.css`, so it has its theme
-            // and widget styles before any script runs, and a `static` page
-            // has them with none (docs/03-adapters-and-pipeline.md §1.1).
             let sheet = stylesheet_asset(&result, stage)?;
-            let shell = match &sheet {
-                Some(sheet) => pages::link_stylesheet(shell, &sheet.url),
-                None => shell.to_owned(),
-            };
-            let shell = shell.as_str();
-            let listed = pages::listed_block(&result.routes);
-            fs::write(
-                stage.join(&shell_file),
-                pages::app_shell(shell, listed.as_deref()),
-            )
-            .map_err(failed)?;
+            let made = pages::documents(shell, &result, sheet.as_ref().map(|s| s.url.as_str()))?;
+            fs::write(stage.join(&shell_file), made.app_shell).map_err(failed)?;
             let mut out = Vec::new();
-            for route in &result.routes {
-                if route.ssr {
-                    out.push(SergeRoute::Ssr {
-                        pattern: route.pattern.clone(),
-                    });
-                    continue;
-                }
-                if route.delivery == Delivery::Csr {
-                    out.push(SergeRoute::Csr {
-                        pattern: route.pattern.clone(),
+            for (pattern, served) in made.routes {
+                out.push(match served {
+                    Served::Ssr => SergeRoute::Ssr { pattern },
+                    Served::Shell => SergeRoute::Csr {
+                        pattern,
                         file: shell_file.clone(),
-                    });
-                    continue;
-                }
-                if route.guarded {
-                    return Err(failed(format!(
-                        "cannot generate protected route {} as static HTML",
-                        route.pattern
-                    )));
-                }
-                for path in &route.paths {
-                    let page = result
-                        .pages
-                        .iter()
-                        .find(|p| p.path.as_deref() == Some(path))
-                        .ok_or_else(|| failed(format!("the app exported no page for {path}")))?;
-                    let file = format!("pages/{id}/{}.html", out.len());
-                    let html = pages::document(shell, page, route.delivery, listed.as_deref())?;
-                    fs::write(stage.join(&file), html).map_err(failed)?;
-                    out.push(SergeRoute::Ssg {
-                        pattern: path.clone(),
-                        file,
-                    });
-                }
+                    },
+                    Served::Document(html) => {
+                        let file = format!("pages/{id}/{}.html", out.len());
+                        fs::write(stage.join(&file), html).map_err(failed)?;
+                        SergeRoute::Ssg { pattern, file }
+                    }
+                });
             }
             let mut assets = generated_assets(&result, generated.path(), stage)?;
             assets.extend(sheet);
-            // Hydrated unless the app made it static: the client draws the
-            // same not-found screen at any unknown address.
-            let not_found = match result.pages.iter().find(|p| p.path.is_none()) {
-                Some(page) => {
-                    let delivery = match result.not_found {
-                        Delivery::Static => Delivery::Static,
-                        _ => Delivery::Hydrate,
-                    };
-                    Some(pages::document(shell, page, delivery, listed.as_deref())?)
-                }
-                None => None,
-            };
             Ok(Exported {
                 routes: out,
                 result: Some(result),
                 assets,
-                not_found,
-                shell: shell.to_owned(),
+                not_found: made.not_found,
+                shell: made.shell,
             })
         }
     }
-}
-
-/// The app's `serge.css` from its v2 answer, written to the stage as a
-/// hashed asset. The app's own serge makes it, so its kind rules match the
-/// app's widgets whatever serge built this `hyve-serge`. An answer without
-/// one (and export v1) leaves the runtime to inject it.
-fn stylesheet_asset(result: &ExportResult, stage: &Path) -> Result<Option<SergeAsset>, Error> {
-    let Some(css) = result.stylesheet.as_deref().filter(|c| !c.is_empty()) else {
-        return Ok(None);
-    };
-    let bytes = css.as_bytes();
-    let sha256 = digest(bytes);
-    let file = format!("assets/{sha256}/{STYLESHEET}");
-    let path = stage.join(&file);
-    fs::create_dir_all(path.parent().unwrap()).map_err(failed)?;
-    fs::write(&path, bytes).map_err(failed)?;
-    Ok(Some(SergeAsset {
-        url: format!("/{file}"),
-        file,
-        media_type: media_type(STYLESHEET).into(),
-        bytes: bytes.len() as u64,
-        sha256,
-    }))
 }
 
 /// Export v1, for an app built against an older serge: SSG for the Cargo
@@ -525,51 +431,6 @@ fn v1_routes(
         return Err(failed(
             "ssg or ssr contains a path without a matching app route",
         ));
-    }
-    Ok(out)
-}
-
-/// The files the exporter generated (the asset channel of export v2),
-/// checked against their declared hashes and written to the stage as
-/// hashed assets.
-fn generated_assets(
-    result: &ExportResult,
-    generated: &Path,
-    stage: &Path,
-) -> Result<Vec<SergeAsset>, Error> {
-    let mut out: Vec<SergeAsset> = Vec::new();
-    for a in &result.assets {
-        let plain = |s: &str| {
-            !s.is_empty()
-                && !matches!(s, "." | "..")
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b))
-        };
-        if !plain(&a.name) || !plain(&a.file) || a.media_type != media_type(&a.name) {
-            return Err(failed(format!("invalid exported asset {}", a.name)));
-        }
-        let bytes = fs::read(generated.join(&a.file)).map_err(failed)?;
-        if digest(&bytes) != a.sha256 {
-            return Err(failed(format!(
-                "the exported asset {} does not have the hash it declares",
-                a.name
-            )));
-        }
-        let url = a.url();
-        if out.iter().any(|o| o.url == url) {
-            continue;
-        }
-        let file = url[1..].to_owned();
-        let path = stage.join(&file);
-        fs::create_dir_all(path.parent().unwrap()).map_err(failed)?;
-        fs::write(&path, &bytes).map_err(failed)?;
-        out.push(SergeAsset {
-            url,
-            file,
-            media_type: a.media_type.clone(),
-            bytes: bytes.len() as u64,
-            sha256: a.sha256.clone(),
-        });
     }
     Ok(out)
 }
@@ -664,29 +525,14 @@ pub fn build_production(
     for name in assets.raw.keys().cloned().collect::<Vec<_>>() {
         assets.write(&name)?;
     }
-    let mut shell = assets.rewrite(&template, "index.html")?;
-    if !shell.contains("</head>") {
-        return Err(failed("index.html needs a head element"));
-    }
-    // `color-scheme` lets the browser paint the OS's light or dark canvas
-    // before `serge.css` arrives.
-    let scheme = if shell.contains("name=\"color-scheme\"") {
-        ""
-    } else {
-        "<meta name=\"color-scheme\" content=\"light dark\">\n"
-    };
-    shell = shell.replacen(
-        "</head>",
-        &format!("{scheme}<meta name=\"serge-build\" content=\"{id}\">\n</head>"),
-        1,
-    );
     // `public/` goes to the root as it is (docs/03-adapters-and-pipeline.md
-    // §3.5). Its `favicon.ico` answers the browser, so no page needs the
-    // shell's empty icon (§3.4).
+    // §3.5).
     let public = crate::public::files(package)?;
-    if public.contains_key("favicon.ico") {
-        shell = pages::drop_empty_icon(&shell);
-    }
+    let shell = assets.rewrite(&template, "index.html")?;
+    let shell = pages::insert_head(
+        &pages::prepare_shell(&shell, public.contains_key("favicon.ico"))?,
+        &format!("<meta name=\"serge-build\" content=\"{id}\">\n"),
+    );
     let Exported {
         routes,
         result: exported,

@@ -9,11 +9,12 @@ use std::process::Command;
 use serge_web_ssr::export::{
     ExportRequest, ExportResult, LIBRARY_SYMBOL, OUTPUT_ENV, REQUEST_ENV, VERSION,
 };
+use serge_web_ssr::{SergeAsset, digest, media_type};
 
 use crate::{BuildOptions, Error, Package, Workspace};
 
 fn failed(e: impl std::fmt::Display) -> Error {
-    Error::new(format!("building production bundle: {e}"))
+    Error::new(format!("exporting the app's pages: {e}"))
 }
 
 /// The exit status [`run_library_exporter`] gives a library without
@@ -23,6 +24,10 @@ pub const NO_EXPORTER: i32 = 3;
 /// The hidden argument with which the builder runs its export host
 /// (`hyve-serge`) to load a library exporter in a process of its own.
 pub const EXPORT_HOST_ARG: &str = "__serge-export";
+
+/// The name `serge.css` has among the bundle's assets
+/// (`/assets/<sha256>/serge.css`).
+const STYLESHEET: &str = "serge.css";
 
 /// What exports the app's pages.
 pub(crate) enum Exporter {
@@ -61,11 +66,12 @@ pub(crate) fn find(
             return Err(failed("could not build page exporter"));
         }
         return Ok(Some(Exporter::Binary(
-            profile_dir(ws, opts).join(format!("{bin}{}", std::env::consts::EXE_SUFFIX)),
+            ws.target_dir
+                .join(profile(opts))
+                .join(format!("{bin}{}", std::env::consts::EXE_SUFFIX)),
         )));
     }
-    let (Some(host), Some(lib), true) = (&opts.export_host, &package.lib_name, package.cdylib)
-    else {
+    let Some(exporter) = library(ws, package, opts, None) else {
         return Ok(None);
     };
     // Building the library for this computer is only worth it for an app
@@ -73,7 +79,7 @@ pub(crate) fn find(
     // `serge::exporter!`. Any other web app (such as one made from a
     // template of serge 0.1.4) ships the shell at `/` as before, without
     // compiling its library, and maybe a native stack, for nothing.
-    if !required && !calls_exporter(&package.dir) {
+    if !required && !mentions(&package.dir, &[EXPORTER_MACRO]) {
         return Ok(None);
     }
     let mut cmd = cargo(ws, package, opts);
@@ -92,21 +98,40 @@ pub(crate) fn find(
         );
         return Ok(None);
     }
+    Ok(Some(exporter))
+}
+
+/// The app's library as its exporter, where `cargo build --lib` writes it:
+/// in the target folder, or in `triple`'s when the build names this
+/// computer's target. `None` for an app without such a library, or a build
+/// without an export host.
+pub(crate) fn library(
+    ws: &Workspace,
+    package: &Package,
+    opts: &BuildOptions,
+    triple: Option<&str>,
+) -> Option<Exporter> {
+    let lib = package.lib_name.as_deref().filter(|_| package.cdylib)?;
+    let host = opts.export_host.clone()?;
     let file = format!(
         "{}{lib}{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    Ok(Some(Exporter::Library {
-        dylib: profile_dir(ws, opts).join(file),
-        host: host.clone(),
-    }))
+    let dir = triple.map_or_else(|| ws.target_dir.clone(), |t| ws.target_dir.join(t));
+    Some(Exporter::Library {
+        dylib: dir.join(profile(opts)).join(file),
+        host,
+    })
 }
 
-/// Whether a Rust source in the package folder `dir` mentions
-/// `exporter!`, wherever its library's sources are (`[lib] path`). Build
-/// output (`target`) and folders whose names start with `.` are not read.
-fn calls_exporter(dir: &Path) -> bool {
+/// What the sources of an app that exports its pages from its library have.
+pub(crate) const EXPORTER_MACRO: &str = "exporter!";
+
+/// Whether a Rust source in the package folder `dir` has one of `words`,
+/// wherever its library's sources are (`[lib] path`). Build output
+/// (`target`) and folders whose names start with `.` are not read.
+pub(crate) fn mentions(dir: &Path, words: &[&str]) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
@@ -116,10 +141,10 @@ fn calls_exporter(dir: &Path) -> bool {
             Ok(t) if t.is_dir() => {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                name != "target" && !name.starts_with('.') && calls_exporter(&path)
+                name != "target" && !name.starts_with('.') && mentions(&path, words)
             }
             Ok(t) if t.is_file() && path.extension().is_some_and(|e| e == "rs") => {
-                std::fs::read_to_string(&path).is_ok_and(|s| s.contains("exporter!"))
+                std::fs::read_to_string(&path).is_ok_and(|s| words.iter().any(|w| s.contains(w)))
             }
             _ => false,
         }
@@ -139,9 +164,8 @@ fn cargo(ws: &Workspace, package: &Package, opts: &BuildOptions) -> Command {
     cmd
 }
 
-fn profile_dir(ws: &Workspace, opts: &BuildOptions) -> PathBuf {
-    ws.target_dir
-        .join(if opts.release { "release" } else { "debug" })
+fn profile(opts: &BuildOptions) -> &'static str {
+    if opts.release { "release" } else { "debug" }
 }
 
 impl Exporter {
@@ -234,6 +258,108 @@ impl Exporter {
         }
         std::fs::read_to_string(file.path()).map_err(failed)
     }
+}
+
+/// What a build asks the app's exporter for; the files it generates go to
+/// `assets_dir`.
+pub(crate) fn export_request(package: &Package, assets_dir: &Path) -> Result<ExportRequest, Error> {
+    let site = crate::site::site(package)?;
+    Ok(ExportRequest {
+        version: VERSION,
+        ssg: strings(package, "ssg")?,
+        ssr: strings(package, "ssr")?,
+        origin: site.as_ref().map(|s| s.origin.clone()),
+        assets_dir: assets_dir.to_str().map(str::to_owned),
+        trailing_slash: site.is_some_and(|s| s.trailing_slash),
+    })
+}
+
+/// The list `key` of `[package.metadata.serge]` (`ssg`, `ssr`).
+pub(crate) fn strings(package: &Package, key: &str) -> Result<Vec<String>, Error> {
+    let Some(value) = package.delivery.get(key) else {
+        return Ok(Vec::new());
+    };
+    value
+        .as_array()
+        .ok_or_else(|| failed(format!("{key} must be an array of paths")))?
+        .iter()
+        .map(|s| {
+            s.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| failed(format!("invalid {key} path")))
+        })
+        .collect()
+}
+
+/// The app's `serge.css` from its v2 answer, written to the stage as a
+/// hashed asset. The app's own serge makes it, so its kind rules match the
+/// app's widgets whatever serge built this `hyve-serge`. An answer without
+/// one (and export v1) leaves the runtime to inject it.
+pub(crate) fn stylesheet_asset(
+    result: &ExportResult,
+    stage: &Path,
+) -> Result<Option<SergeAsset>, Error> {
+    let Some(css) = result.stylesheet.as_deref().filter(|c| !c.is_empty()) else {
+        return Ok(None);
+    };
+    let bytes = css.as_bytes();
+    let sha256 = digest(bytes);
+    let file = format!("assets/{sha256}/{STYLESHEET}");
+    let path = stage.join(&file);
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(failed)?;
+    std::fs::write(&path, bytes).map_err(failed)?;
+    Ok(Some(SergeAsset {
+        url: format!("/{file}"),
+        file,
+        media_type: media_type(STYLESHEET).into(),
+        bytes: bytes.len() as u64,
+        sha256,
+    }))
+}
+
+/// The files the exporter generated (the asset channel of export v2),
+/// checked against their declared hashes and written to the stage as
+/// hashed assets.
+pub(crate) fn generated_assets(
+    result: &ExportResult,
+    generated: &Path,
+    stage: &Path,
+) -> Result<Vec<SergeAsset>, Error> {
+    let mut out: Vec<SergeAsset> = Vec::new();
+    for a in &result.assets {
+        let plain = |s: &str| {
+            !s.is_empty()
+                && !matches!(s, "." | "..")
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b))
+        };
+        if !plain(&a.name) || !plain(&a.file) || a.media_type != media_type(&a.name) {
+            return Err(failed(format!("invalid exported asset {}", a.name)));
+        }
+        let bytes = std::fs::read(generated.join(&a.file)).map_err(failed)?;
+        if digest(&bytes) != a.sha256 {
+            return Err(failed(format!(
+                "the exported asset {} does not have the hash it declares",
+                a.name
+            )));
+        }
+        let url = a.url();
+        if out.iter().any(|o| o.url == url) {
+            continue;
+        }
+        let file = url[1..].to_owned();
+        let path = stage.join(&file);
+        std::fs::create_dir_all(path.parent().unwrap()).map_err(failed)?;
+        std::fs::write(&path, &bytes).map_err(failed)?;
+        out.push(SergeAsset {
+            url,
+            file,
+            media_type: a.media_type.clone(),
+            bytes: bytes.len() as u64,
+            sha256: a.sha256.clone(),
+        });
+    }
+    Ok(out)
 }
 
 /// Loads the library exporter `dylib` (`serge::exporter!`) in this process
@@ -347,6 +473,7 @@ fi"#;
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join("out.rs"), "serge::exporter!(app);\n").unwrap();
         }
+        let calls_exporter = |dir: &Path| mentions(dir, &[EXPORTER_MACRO]);
         assert!(!calls_exporter(dir.path()));
         std::fs::write(src.join("export.rs"), "serge::exporter!(crate::app);\n").unwrap();
         assert!(calls_exporter(dir.path()));

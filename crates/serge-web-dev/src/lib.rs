@@ -2,7 +2,8 @@
 //! --web` do: build a serge app for the browser (`cargo` for
 //! `wasm32-unknown-unknown`, then `wasm-bindgen --target web`) into
 //! `target/serge/<package>/`, and serve it locally with SPA fallback, an API
-//! proxy to an orbic server, and live reload on source changes.
+//! proxy to an orbic server, and live reload on source changes. An app with
+//! `static` routes has its pages exported in both ([`build_dev`]).
 //!
 //! Phase 1 prototype: live reload reloads the page (state-preserving HMR is
 //! planned), the server speaks plain HTTP/1.1 on loopback, and templates
@@ -10,6 +11,7 @@
 //! `[package.metadata.serge] web = true` in its manifest.
 
 mod bundle;
+mod dev;
 mod exporter;
 mod links;
 mod pages;
@@ -22,6 +24,7 @@ mod tools;
 mod workspace;
 
 pub use bundle::{BuildOptions, Bundle, build_web};
+pub use dev::{DevBuild, build_dev};
 pub use exporter::{EXPORT_HOST_ARG, NO_EXPORTER, run_library_exporter};
 pub use production::build_production;
 pub use server::{DevServer, Proxy, Reload};

@@ -116,6 +116,21 @@ impl Tools {
         })
     }
 
+    /// The target of this computer, as the `rustc` the workspace at `root`
+    /// uses names it (`aarch64-apple-darwin`).
+    pub(crate) fn host(&self, root: &Path) -> Result<String, Error> {
+        let out = Command::new(&self.rustc)
+            .arg("-vV")
+            .current_dir(root)
+            .output()
+            .map_err(|e| Error::new(format!("could not run rustc: {e}")))?;
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find_map(|l| l.strip_prefix("host: "))
+            .map(|host| host.trim().to_owned())
+            .ok_or_else(|| Error::new("`rustc -vV` does not say this computer's target"))
+    }
+
     /// The `pagefind` that indexes a static site: exactly [`PAGEFIND`], as
     /// its files and the search page's script go together. Found, or
     /// installed, as `wasm-bindgen` is.
