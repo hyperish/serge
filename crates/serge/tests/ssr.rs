@@ -12,7 +12,11 @@ use serge::prelude::*;
 #[path = "support/parity.rs"]
 mod parity;
 
+#[path = "support/content.rs"]
+mod content;
+
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/parity.html");
+const CONTENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/content.html");
 
 #[test]
 fn server_html_is_theme_independent_and_matches_the_fixture() {
@@ -46,6 +50,22 @@ fn server_html_is_theme_independent_and_matches_the_fixture() {
     assert!(!adopted.contains("data-serge-node"));
     assert_eq!(adopted.matches('<').count(), html.matches('<').count());
     let fixture = std::fs::read_to_string(FIXTURE).expect("fixture (run with SERGE_BLESS=1)");
+    assert_eq!(
+        html, fixture,
+        "server HTML changed; rerun with SERGE_BLESS=1 if intended"
+    );
+}
+
+/// The content widgets' HTML: the elements a reader, a crawler and a screen
+/// reader expect, with no script. `tests/web.rs` checks the DOM against the
+/// same bytes.
+#[test]
+fn content_widgets_are_semantic_html() {
+    let html = serge::ssr::render_element(&Scope::root(), || ui! { content::Content {} });
+    if std::env::var_os("SERGE_BLESS").is_some() {
+        std::fs::write(CONTENT, &html).unwrap();
+    }
+    let fixture = std::fs::read_to_string(CONTENT).expect("fixture (run with SERGE_BLESS=1)");
     assert_eq!(
         html, fixture,
         "server HTML changed; rerun with SERGE_BLESS=1 if intended"

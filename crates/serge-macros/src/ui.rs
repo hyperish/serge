@@ -694,6 +694,9 @@ fn prop_value(value: &TokenStream, span: Span) -> TokenStream {
         Ok(e) if is_literal(&e) || is_item_path(&e) => {
             quote_spanned! {span=> ::serge::__private::Const(#rewritten) }
         }
+        Ok(e) if is_compile_time_macro(&e) => {
+            quote_spanned! {span=> ::serge::__private::Const(#rewritten) }
+        }
         Ok(e) if is_fixed(&e) => quote_spanned! {span=> ::serge::__private::Lit(#rewritten) },
         Ok(_) => quote_spanned! {span=> ::serge::__private::Dyn(move || #rewritten) },
         // Let rustc report the expression's own error at its span.
@@ -737,6 +740,17 @@ fn is_item_path(e: &Expr) -> bool {
             .all(|s| matches!(s.arguments, syn::PathArguments::None))
 }
 
+/// `web_asset!("..")` and the standard macros whose value is known when the
+/// code compiles: the same for every widget built at this place.
+fn is_compile_time_macro(e: &Expr) -> bool {
+    let Expr::Macro(m) = e else { return false };
+    m.mac.path.segments.last().is_some_and(|s| {
+        ["web_asset", "include_str", "concat", "env"]
+            .iter()
+            .any(|name| s.ident == name)
+    })
+}
+
 fn is_fixed(e: &Expr) -> bool {
     match e {
         Expr::Lit(_) | Expr::Path(_) => true,
@@ -759,8 +773,15 @@ fn is_fixed(e: &Expr) -> bool {
 fn text_value(lit: &LitStr) -> TokenStream {
     let span = Span::call_site().located_at(lit.span());
     match interpolate(lit) {
-        Ok(None) => quote_spanned! {span=> ::serge::__private::Const(#lit) },
-        Ok(Some((fmt, args))) => {
+        Ok((_, args)) if args.is_empty() => {
+            // `{{` and `}}` are braces here too.
+            let text = LitStr::new(
+                &lit.value().replace("{{", "{").replace("}}", "}"),
+                lit.span(),
+            );
+            quote_spanned! {span=> ::serge::__private::Const(#text) }
+        }
+        Ok((fmt, args)) => {
             let fmt = LitStr::new(&fmt, span);
             quote_spanned! {span=> ::serge::__private::Dyn(move || ::std::format!(#fmt #(, #args)*)) }
         }
@@ -771,8 +792,8 @@ fn text_value(lit: &LitStr) -> TokenStream {
 /// Splits `"Count: {count():.2}"` into a format string and its arguments
 /// (`docs/04-open-questions.md` #4: the format spec starts after the last
 /// top-level `:` that is not part of `::`; `{{` and `}}` are literal
-/// braces).
-fn interpolate(lit: &LitStr) -> Result<Option<(String, Vec<TokenStream>)>> {
+/// braces). Without arguments the text is not a format string.
+fn interpolate(lit: &LitStr) -> Result<(String, Vec<TokenStream>)> {
     let s = lit.value();
     let chars: Vec<char> = s.chars().collect();
     let mut fmt = String::new();
@@ -858,11 +879,7 @@ fn interpolate(lit: &LitStr) -> Result<Option<(String, Vec<TokenStream>)>> {
             }
         }
     }
-    Ok(if args.is_empty() {
-        None
-    } else {
-        Some((fmt, args))
-    })
+    Ok((fmt, args))
 }
 
 /// `expr:spec` at the last top-level `:` that is not part of `::`.

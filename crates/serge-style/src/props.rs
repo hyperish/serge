@@ -3,7 +3,12 @@
 //! the properties its `ui!` set ([`props_css`]); its kind's defaults are a
 //! class rule in `serge.css`.
 
-use crate::{Align, Layout, Length, Overflow, Position, ROOT_FONT_SIZE, StyleColor, ThemeColor};
+use crate::{
+    Align, Fit, Layout, Length, Overflow, Position, ROOT_FONT_SIZE, StyleColor, ThemeColor,
+};
+
+/// The line height widgets start from, in multiples of the font size.
+pub const LINE_HEIGHT: f32 = 1.25;
 
 /// One style property and its value.
 #[derive(Clone, PartialEq, Debug)]
@@ -44,6 +49,10 @@ pub enum StyleProp {
     FontSize(Length),
     /// Font weight (100–900).
     FontWeight(u16),
+    /// Line height, in multiples of the font size.
+    LineHeight(f32),
+    /// How an image fills its box.
+    Fit(Fit),
     /// Share of free main-axis space.
     Grow(f32),
     /// Minimum height.
@@ -113,6 +122,10 @@ pub struct Style {
     pub font_size: Length,
     /// Font weight.
     pub font_weight: u16,
+    /// Line height, in multiples of the font size.
+    pub line_height: f32,
+    /// How an image fills its box.
+    pub fit: Fit,
     /// Flex grow.
     pub grow: f32,
     /// Minimum height.
@@ -159,6 +172,8 @@ impl Default for Style {
             border_color: StyleColor::TRANSPARENT,
             font_size: Length::Rem(1.0),
             font_weight: 400,
+            line_height: LINE_HEIGHT,
+            fit: Fit::Fill,
             grow: 0.0,
             min_height: Length::Auto,
             max_height: Length::Auto,
@@ -200,6 +215,8 @@ impl Style {
             StyleProp::BorderColor(v) => self.border_color = v,
             StyleProp::FontSize(v) => self.font_size = v,
             StyleProp::FontWeight(v) => self.font_weight = v,
+            StyleProp::LineHeight(v) => self.line_height = v,
+            StyleProp::Fit(v) => self.fit = v,
             StyleProp::Grow(v) => self.grow = v,
             StyleProp::MinHeight(v) => self.min_height = v,
             StyleProp::MaxHeight(v) => self.max_height = v,
@@ -259,6 +276,7 @@ impl Style {
             StyleProp::BorderColor(self.border_color),
             StyleProp::FontSize(self.font_size),
             StyleProp::FontWeight(self.font_weight),
+            StyleProp::LineHeight(self.line_height),
             StyleProp::Grow(self.grow),
             StyleProp::Position(self.position),
         ];
@@ -341,6 +359,8 @@ impl Declarations {
             StyleProp::BorderColor(v) => self.push("border-color", v.css()),
             StyleProp::FontSize(v) => self.push("font-size", v.css()),
             StyleProp::FontWeight(v) => self.push("font-weight", v.to_string()),
+            StyleProp::LineHeight(v) => self.push("line-height", v.to_string()),
+            StyleProp::Fit(v) => self.push("object-fit", v.css().into()),
             StyleProp::Grow(v) => self.push("flex-grow", v.to_string()),
             StyleProp::MinHeight(v) => self.push("min-height", v.css()),
             StyleProp::MaxHeight(v) => self.push("max-height", max_css(v)),

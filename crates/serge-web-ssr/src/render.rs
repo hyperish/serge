@@ -1,7 +1,7 @@
 use hyve::Scope;
 use serge_core::shape::{
-    ITEM_MARKER, LIST_MARKER, REGION_MARKER, in_template, input_attribute, number_attribute,
-    progress_fill_style, web_in_template,
+    ITEM_MARKER, LIST_MARKER, REGION_MARKER, html_attributes, in_template, input_attribute,
+    number_attribute, progress_fill_style, web_in_template,
 };
 use serge_core::{
     Attr, AttrValue, Element, Executor, Handler, Kind, LocalFuture, Node, Part, Prop, Shape,
@@ -23,6 +23,19 @@ pub fn escape_html(value: &str) -> String {
         }
     }
     out
+}
+
+/// Escapes an HTML text node. Quotes are only special in attributes, and a
+/// page of code has many.
+fn escape_text(value: &str, out: &mut String) {
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(c),
+        }
+    }
 }
 
 struct ServerExecutor;
@@ -52,18 +65,21 @@ pub fn render_element(scope: &Scope, make: impl FnOnce() -> Element) -> String {
     serge_core::with_executor(Rc::new(ServerExecutor), || {
         root.0.run(|| {
             let mut out = String::new();
-            render(make().0, &root.0, &mut out);
+            render(make().0, &root.0, None, &mut out);
             out
         })
     })
 }
 
-fn render(node: Node, view: &View, out: &mut String) {
+/// `parent` is the widget the node is directly in, through regions, lists
+/// and components.
+fn render(node: Node, view: &View, parent: Option<Kind>, out: &mut String) {
     match node {
         Node::Empty => (),
+        Node::Text(text) => escape_text(&text.get(), out),
         Node::Fragment(nodes) => {
             for n in nodes {
-                render(n, view, out);
+                render(n, view, parent, out);
             }
         }
         // The comment markers the DOM keeps around reactive ranges, so the
@@ -71,7 +87,7 @@ fn render(node: Node, view: &View, out: &mut String) {
         Node::Region(f) => {
             marker(out, REGION_MARKER, false);
             let child = view.child();
-            child.run(|| render(f().0, &child, out));
+            child.run(|| render(f().0, &child, parent, out));
             marker(out, REGION_MARKER, true);
         }
         Node::Keyed(list) => {
@@ -79,16 +95,21 @@ fn render(node: Node, view: &View, out: &mut String) {
             for item in (list.items)() {
                 marker(out, ITEM_MARKER, false);
                 let child = view.child();
-                child.run(|| render((item.build)().0, &child, out));
+                child.run(|| render((item.build)().0, &child, parent, out));
                 marker(out, ITEM_MARKER, true);
             }
             marker(out, LIST_MARKER, true);
         }
         Node::Scoped(scope, n) => {
             let child = view.child_in(&scope);
-            child.run(|| render(*n, &child, out));
+            child.run(|| render(*n, &child, parent, out));
         }
-        Node::Widget(w) => render_widget(*w, view, out),
+        Node::Widget(w) => {
+            if let Some(problem) = parent.and_then(|p| p.misplaced(w.kind)) {
+                serge_core::warn_once(|| problem);
+            }
+            render_widget(*w, view, out);
+        }
     }
 }
 
@@ -119,6 +140,13 @@ impl Attributes {
         self.0.retain(|(k, _)| *k != name);
     }
 
+    fn put(&mut self, name: &'static str, value: Option<String>) {
+        match value {
+            Some(v) => self.set(name, v),
+            None => self.remove(name),
+        }
+    }
+
     fn write(&self, out: &mut String) {
         for (k, v) in &self.0 {
             out.push(' ');
@@ -144,11 +172,14 @@ fn part<'a>(
     }
 }
 
-fn render_widget(w: Widget, view: &View, out: &mut String) {
-    let shape = w.kind.shape();
+fn render_widget(mut w: Widget, view: &View, out: &mut String) {
+    let shape = w.shape();
     let mut attributes = Attributes::of(&[("class", shape.class)]);
     for &(k, v) in shape.attrs {
         attributes.set(k, v.to_owned());
+    }
+    if let Some(role) = shape.role {
+        attributes.set("role", role.to_owned());
     }
     let mut inner: Vec<Attributes> = shape
         .inner
@@ -169,6 +200,7 @@ fn render_widget(w: Widget, view: &View, out: &mut String) {
         for (i, (attr, value)) in w.attrs.iter().enumerate() {
             if in_template(w.kind, &w.attrs, i) == first {
                 apply(
+                    w.kind,
                     *attr,
                     value.get(),
                     shape,
@@ -217,17 +249,22 @@ fn render_widget(w: Widget, view: &View, out: &mut String) {
             continue;
         }
         if shape.text == Part::Inner(i) {
-            out.push_str(&escape_html(&text));
+            escape_text(&text, out);
+        }
+        if shape.content == Part::Inner(i) {
+            for n in std::mem::take(&mut w.children) {
+                render(n, view, Some(w.kind), out);
+            }
         }
         out.push_str("</");
         out.push_str(el.tag);
         out.push('>');
     }
     if shape.text == Part::Element {
-        out.push_str(&escape_html(&text));
+        escape_text(&text, out);
     }
     for n in w.children {
-        render(n, view, out);
+        render(n, view, Some(w.kind), out);
     }
     out.push_str("</");
     out.push_str(shape.tag);
@@ -236,6 +273,7 @@ fn render_widget(w: Widget, view: &View, out: &mut String) {
 
 /// Applies one widget attribute to the part of the shape that holds it.
 fn apply(
+    kind: Kind,
     attr: Attr,
     v: AttrValue,
     shape: Shape,
@@ -280,6 +318,17 @@ fn apply(
                 attributes.set("disabled", String::new());
             } else {
                 attributes.remove("disabled");
+            }
+        }
+        _ => {
+            if let Some(problem) = kind.attribute_problem(&shape, attr, &v) {
+                serge_core::warn_once(|| problem);
+            }
+            let (target, values) = html_attributes(&shape, attr, &v);
+            if let Some(a) = part(attributes, inner, target) {
+                for (name, value) in values {
+                    a.put(name, value);
+                }
             }
         }
     }
