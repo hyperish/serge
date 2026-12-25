@@ -380,6 +380,23 @@ Serge는 하이드레이션에 필요한 공개 상태만 `hyve-serde`로 인코
   - Cloudflare zone이 HTML을 고치는 기능(Rocket Loader, 이메일 난독화, 자동 분석 비컨)은 꺼 둡니다. 켜 두면 이 CSP에 없는 스크립트가 들어갑니다.
 - **pages.dev noindex**: `*.pages.dev` 호스트에는 `X-Robots-Tag: noindex`를 붙여 검색에 잡히지 않게 합니다. 이 호스트에는 미리보기 배포(`<hash>.<project>.pages.dev`, 브랜치 별칭)뿐 아니라 프로덕션 배포의 `<project>.pages.dev`도 있습니다. Pages 문서가 noindex를 기본으로 붙인다고 적는 것은 미리보기 배포뿐이므로, `_headers`에 Pages 문서의 절대 URL 규칙 둘(`https://:project.pages.dev/*`, `https://:version.:project.pages.dev/*`)을 두고 각각 `X-Robots-Tag: noindex`를 붙입니다(2026-12-08, [Pages `_headers` 문서](https://developers.cloudflare.com/pages/configuration/headers/)). M1 fixture에서는 `<project>.pages.dev`와 미리보기 호스트의 응답 헤더를 기록하고, apex에 noindex가 붙지 않는지는 M5에서 DNS를 연결한 뒤 확인합니다.
 
+**링크 검사 (제안, 2026-12-25).** 폴더를 쓰기 전에 모든 HTML 파일(`404.html` 포함)의 `href`와 `src`를 봅니다. 하나라도 어긋나면 파일과 주소를 모두 알리고 export가 실패합니다.
+- 사이트 안의 주소(`/docs`, `../x`, `site.origin`으로 시작하는 절대 URL)는 폴더의 파일로 풀려야 합니다. 정적 호스트처럼 `/docs`는 `docs.html`이나 `docs/index.html`입니다. `sitemap.xml` 같은 만들어진 파일도 됩니다.
+- `_redirects`의 옛 경로를 가리키면 실패하고 새 주소를 알려 줍니다. 사이트가 자기 옛 주소를 쓸 이유가 없습니다.
+- `#앵커`는 그 페이지에 같은 `id`의 요소가 있어야 합니다.
+- 바깥 주소의 `href`는 `site = { origin = "..", link_hosts = ["github.com", "docs.rs"] }`에 적은 호스트만 됩니다. `link_hosts`를 적지 않으면 바깥 링크는 보지 않습니다. 하위 도메인은 따로 적습니다. 그 주소가 살아 있는지는 확인하지 않습니다(네트워크가 필요한 일이라 빌드에 넣지 않음).
+- 바깥 주소의 `src`는 `link_hosts`와 상관없이 실패합니다. CSP가 막는 것을 배포 전에 알기 위해서입니다. `data:`는 됩니다.
+- `mailto:`, `tel:`은 그대로 둡니다. `<script>`와 `<style>`의 내용은 보지 않습니다.
+
+**검색 (제안, 2026-12-25).** `site = { origin = "..", search = true }`이면 새 폴더에 Pagefind 1.6.0을 실행해 `/pagefind/`에 색인을 둔 뒤 폴더를 바꿔 넣습니다. 색인이 실패하면 이전 폴더가 남습니다.
+- 색인하는 것은 `web::data_pagefind_body: ""`를 단 위젯의 내용뿐입니다. 표시한 페이지가 하나도 없으면 실패합니다. 표시는 문서에만 두고 레이아웃에는 두지 않습니다. 그래야 내비게이션, `/search`, 404가 결과에 나오지 않습니다.
+- Pagefind는 `PATH`, `HYVE_TOOLS/pagefind-1.6.0/bin` 순으로 찾고, 버전이 정확히 같아야 합니다. `HYVE_TOOLS_INSTALL=1`이면 `wasm-bindgen`처럼 설치합니다. 없으면 `cargo install pagefind --version =1.6.0 --locked`를 알려 주고 실패합니다. 검색을 켠 사이트를 색인 없이 내면 `/search`가 조용히 깨지기 때문입니다.
+- 라우트와 `public/`의 파일은 `/pagefind` 아래에 둘 수 없습니다.
+- 검색 화면은 `hydrate` 라우트이고 `import("/pagefind/pagefind.js")`로 색인을 부릅니다. 색인은 검색할 때 받으므로 문서 페이지의 무게는 그대로입니다. 개발 서버에는 색인이 없습니다. 검색 화면은 그 사실을 보입니다.
+- JavaScript가 없으면 검색 화면은 입력을 감추고 사이트맵 링크를 보입니다(`serge-no-script`, `01-dx-and-dsl.md` §1).
+
+**wasm 크기 예산 (제안, 2026-12-25).** 사이트의 wasm은 `hydrate` 라우트에서만 받고, 문서를 더해도 바이트가 같습니다. 예산은 release `app_bg.wasm`을 brotli(품질 11)로 압축한 크기에 두고, `apps/serge-site`를 CI에서 재어 넘으면 실패합니다. 값은 아래 "지금 코드"에 재서 적습니다.
+
 **URL과 호스트 동작.**
 - serge 패턴은 끝 슬래시를 금지하므로(`crates/serge-web-ssr/src/manifest.rs:198`), 기본은 끝 슬래시 없는 canonical과 `<path>.html`입니다. 라우터는 빈 마디를 버리므로 `/docs`와 `/docs/`가 같은 라우트에 맞습니다(`crates/serge-router/src/lib.rs:407`).
 - `/docs`와 `/docs/{section}/{page}`처럼 `docs.html`과 `docs/` 폴더가 함께 생길 때 Pages가 어떻게 답하는지는 확인한 적이 없습니다.

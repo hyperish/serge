@@ -169,6 +169,10 @@ serge 41dea66과 hyve 80d696f의 코드를 읽어 찾은 것이고, 브라우저
 | M4 문서 파이프라인과 검색 (약 2주, 컴파일러는 M1의 head API 뒤) | 빌드 때만 도는 `serge-content`(Markdown과 TOML front matter를 타입 있는 문서 모델로), 웹·SSR 전용 `Prose` 노드, 정직성·링크 검사, Pagefind 검색(`/search`만 `hydrate`), 정적 OG 이미지, opale 참조 이미지 | 실제 문서가 들어간 사이트가 미리보기에 올라감 |
 | M5 릴리스와 공개 (약 1주) | serge 릴리스를 내고 사이트를 그 버전으로 옮김(깨지는 스타일 API가 들어가 0.1.x 패치로는 낼 수 없고, `v0.2.0`은 패밀리 마일스톤에서 Phase 2를 뜻하므로 버전은 `04-open-questions.md` #6에서 사용자가 정함). `hyve new`의 site 템플릿을 그 릴리스와 함께 냄. CI에서 Chrome·Firefox·Safari를 라이트·다크로 돌리고 axe와 Lighthouse 기준을 적용. iOS Safari 확인. 지원 브라우저 하한을 문서에 적음. 배포 런북. DNS 연결과 `www` 리다이렉트 | hyperish.co 공개 |
 
+**M4의 범위 (제안, 2026-12-25).** 이 저장소의 M4는 문서 컴파일러, `Prose`, Markdown과 export의 검사, 검색입니다. 표의 나머지는 다음과 같이 나뉩니다.
+- 사이트 저장소의 일: 실제 문서, 금지 문구 목록, OG 이미지, opale 참조 이미지, 미리보기 배포.
+- 아직 없는 것: 정직성 검사 가운데 Markdown 밖의 페이지·meta·JSON-LD를 보는 부분, 숫자를 `data/measurements.toml`에서만 인용하게 하는 규칙, 바깥 링크가 살아 있는지 보는 정기 작업. 위 합격 기준의 "정직성 검사"는 M4만으로 채워지지 않습니다.
+
 크리티컬 패스는 M2 → M3 → M4 → M5로 대략 7~8주입니다. M1과 M2는 중심 크레이트가 달라 나란히 진행하고, 겹치는 곳은 `crates/serge-web-ssr/src/render.rs`입니다. 설계의 세부(라우트별 전달 방식, 정적 export 어댑터, 스타일 모델, `Prose`를 이번 단계에 웹·SSR 전용으로 두는 예외)는 이 계획이 아니라 각 스펙(`00`~`03`)과 결정 기록(`04-open-questions.md`)의 몫입니다.
 
 이 단계에서 하지 않는 것: Dialog/Modal·Select·Tabs·TextArea·ScrollView·VirtualList와 네이티브 텍스트 편집·터치 스크롤·이미지 프리미티브(채팅·대시보드·모바일 앱 때), 웹 폰트·런타임 테마 토글·엄격한 CSP·`md::` 브레이크포인트 변형·srcset, serge로 그리는 OG 카드, 한국어 번역(`/ko/`), RSS.
