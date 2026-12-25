@@ -1,0 +1,19 @@
+[package]
+name = "serge-asset"
+description = "Hashed addresses and image sizes of a serge web app's files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+imagesize.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

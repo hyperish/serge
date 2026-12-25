@@ -64,7 +64,7 @@
   - **이유**: hyve에는 뜻이 다른 `hyve::asset!`이 있습니다(경로는 선언 패키지의 루트 기준, 값은 컴파일할 때 넣은 바이트). 두 prelude를 glob으로 함께 가져오는 것이 확정 예시(`01-dx-and-dsl.md` §1)라, 같은 이름을 둘 다 내보내면 쓰는 순간 모호하다는 컴파일 오류가 납니다. 패밀리 규칙도 이런 겹침을 막습니다(`hyperish/docs` `06-naming-conventions.md` §3).
   - **고르지 않은 방식**: `asset!` 하나가 타깃에 따라 다른 값을 내기. 이름은 하나로 끝나지만 한쪽 prelude에서만 내보낼 수 있습니다.
   - **대가**: 에셋을 가리키는 매크로가 패밀리에 둘입니다. [콘텐츠 위젯과 head](01-dx-and-dsl.md)
-  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전). 매크로는 `crates/serge-macros/src/asset.rs`, 번들에 없는 에셋을 찾는 검사는 `crates/serge-web-dev/src/production.rs`의 `check_assets`입니다.
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전). 매크로는 `crates/serge-macros/src/asset.rs`, 해시와 크기는 `crates/serge-asset`, 번들에 없는 에셋을 찾는 검사는 `crates/serge-web-dev/src/production.rs`의 `check_assets`입니다.
 - **서식 있는 글의 표현과, HTML 요소를 고르는 프로퍼티** (제안, 2026-12-25, M3)
   - **글자 노드**: 글자와 문장 안의 위젯이 섞인 위젯은 자식을 순서대로 갖고, 글자는 `serge-core`의 새 노드(`Node::Text`)입니다. 웹과 SSR에서는 요소 없는 텍스트 노드라 HTML이 커지지 않습니다. 하이드레이션은 섞인 위젯 안의 서버 텍스트 노드를 지우고 다시 만듭니다(HTML 파서가 이웃한 텍스트 노드를 합치고 빈 것을 없애 짝을 맞출 수 없음). M4의 `Prose`도 같은 노드를 씁니다.
     - 고르지 않은 방식: 글자마다 `<span>`을 만들기. 문서 페이지의 HTML과 하이드레이션할 요소가 크게 늘어납니다.

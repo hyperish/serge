@@ -1,7 +1,8 @@
 use hyve::Scope;
+use serge_core::content::highlighted_html;
 use serge_core::shape::{
-    ITEM_MARKER, LIST_MARKER, REGION_MARKER, html_attributes, in_template, input_attribute,
-    number_attribute, progress_fill_style, web_in_template,
+    ITEM_MARKER, LIST_MARKER, REGION_MARKER, escape_text, html_attributes, in_template,
+    input_attribute, number_attribute, progress_fill_style, web_in_template,
 };
 use serge_core::{
     Attr, AttrValue, Element, Executor, Handler, Kind, LocalFuture, Node, Part, Prop, Shape,
@@ -23,19 +24,6 @@ pub fn escape_html(value: &str) -> String {
         }
     }
     out
-}
-
-/// Escapes an HTML text node. Quotes are only special in attributes, and a
-/// page of code has many.
-fn escape_text(value: &str, out: &mut String) {
-    for c in value.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(c),
-        }
-    }
 }
 
 struct ServerExecutor;
@@ -189,6 +177,7 @@ fn render_widget(mut w: Widget, view: &View, out: &mut String) {
     // The order the DOM applies them in (`serge_core::shape::in_template`):
     // what a template holds, then the rest.
     let style_first = w.style.iter().all(Prop::is_const);
+    // HTML, ready to write.
     let mut text = String::new();
     for first in [true, false] {
         if style_first == first {
@@ -217,7 +206,8 @@ fn render_widget(mut w: Widget, view: &View, out: &mut String) {
             match *name {
                 "class" => attributes.set("class", format!("{} {}", shape.class, value.get())),
                 "id" | "title" | "aria-label" | "aria-hidden" | "aria-modal" | "tabindex"
-                | "role" => attributes.set(name, value.get()),
+                | "role" | "start" => attributes.set(name, value.get()),
+                n if n.starts_with("data-") => attributes.set(name, value.get()),
                 _ => (),
             }
         }
@@ -249,7 +239,7 @@ fn render_widget(mut w: Widget, view: &View, out: &mut String) {
             continue;
         }
         if shape.text == Part::Inner(i) {
-            escape_text(&text, out);
+            out.push_str(&text);
         }
         if shape.content == Part::Inner(i) {
             for n in std::mem::take(&mut w.children) {
@@ -261,7 +251,7 @@ fn render_widget(mut w: Widget, view: &View, out: &mut String) {
         out.push('>');
     }
     if shape.text == Part::Element {
-        escape_text(&text, out);
+        out.push_str(&text);
     }
     for n in w.children {
         render(n, view, Some(w.kind), out);
@@ -282,7 +272,15 @@ fn apply(
     text: &mut String,
 ) {
     match attr {
-        Attr::Text => *text = v.as_str().to_owned(),
+        Attr::Text => {
+            text.clear();
+            escape_text(v.as_str(), text);
+        }
+        Attr::Tokens => {
+            if let AttrValue::Tokens(tokens) = v {
+                *text = highlighted_html(tokens);
+            }
+        }
         Attr::Value if shape.fill != Part::None => {
             if let Some(a) = part(attributes, inner, shape.fill) {
                 a.set("style", progress_fill_style(v.as_num()));

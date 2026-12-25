@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/serge-adapter-webview", "crates/serge-native-sys", "crates/serge-native-hotpatch", "crates/serge-web-ionic", "crates/serge-widget-codegen", "crates/serge-style", "crates/serge-core", "crates/serge-macros", "crates/serge", "crates/serge-native-text", "crates/serge-native-layout", "crates/serge-native", "crates/serge-native-cpu", "crates/serge-native-gpu", "crates/serge-platform-desktop", "crates/serge-router", "crates/serge-web-dom", "crates/serge-adapter-client", "apps/serge-playground", "apps/serge-site", "crates/serge-web-dev", "apps/serge-cli", "crates/serge-web-ssr"]
+members = ["crates/serge-adapter-webview", "crates/serge-native-sys", "crates/serge-native-hotpatch", "crates/serge-web-ionic", "crates/serge-widget-codegen", "crates/serge-style", "crates/serge-core", "crates/serge-asset", "crates/serge-content", "crates/serge-macros", "crates/serge", "crates/serge-native-text", "crates/serge-native-layout", "crates/serge-native", "crates/serge-native-cpu", "crates/serge-native-gpu", "crates/serge-platform-desktop", "crates/serge-router", "crates/serge-web-dom", "crates/serge-adapter-client", "apps/serge-playground", "apps/serge-site", "crates/serge-web-dev", "apps/serge-cli", "crates/serge-web-ssr"]
 resolver = "3"
 
 [workspace.package]
@@ -21,6 +21,8 @@ serge-web-ionic = { path = "crates/serge-web-ionic", version = "=0.1.5" }
 serge-widget-codegen = { path = "crates/serge-widget-codegen", version = "=0.1.5" }
 serge = { path = "crates/serge", version = "=0.1.5" }
 serge-adapter-client = { path = "crates/serge-adapter-client", version = "=0.1.5" }
+serge-asset = { path = "crates/serge-asset", version = "=0.1.5" }
+serge-content = { path = "crates/serge-content", version = "=0.1.5" }
 serge-core = { path = "crates/serge-core", version = "=0.1.5" }
 serge-macros = { path = "crates/serge-macros", version = "=0.1.5" }
 serge-native = { path = "crates/serge-native", version = "=0.1.5" }
@@ -39,6 +41,10 @@ serge-web-dom = { path = "crates/serge-web-dom", version = "=0.1.5" }
 # (`hyperish/docs` `05-development-rules.md` §5).
 # Without the `hyve` command, which the package builds by default from 0.1.2 on.
 hyve = { path = "../hyve/crates/hyve", version = "=0.1.5", default-features = false }
+# `serge-content` runs in build scripts: only the two it needs, so that a
+# build does not compile all of hyve once more for the host.
+hyve-diagnostics = { path = "../hyve/crates/hyve-diagnostics", version = "=0.1.5" }
+hyve-parser = { path = "../hyve/crates/hyve-parser", version = "=0.1.5" }
 orbic = { path = "../orbic/crates/orbic", version = "=0.1.5", default-features = false }
 orbic-auth = { path = "../orbic/crates/orbic-auth", version = "=0.1.5" }
 
@@ -91,6 +97,10 @@ base64 = "=0.22.1"
 sha2 = "=0.11.1"
 # Reads an image's size from its header; `heif` is AVIF.
 imagesize = { version = "=0.15.0", default-features = false, features = ["png", "jpeg", "gif", "webp", "heif"] }
+# Markdown pages, at build time only (`docs/02-architecture.md` §3,
+# "사이트와 문서 파이프라인의 포크·의존성").
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+syntect = { version = "=5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "yaml-load", "regex-fancy"] }
 hex = "=0.4.3"
 tempfile = "=3.27.0"
 trybuild = "1.0.119"

@@ -25,6 +25,7 @@ serge/
     serge-web-dev/             # 최소 CRA 수준의 로컬 개발 서버·HMR (`hyve dev` 연동) + 프로덕션 출력: `orbic`용 번들, 일반 정적 호스트용 정적 export (export는 제안, 2026-12-08)
 
     # --- 빌드 때만 쓰는 크레이트 (네이티브 전용, 웹 번들·wasm에 들어가지 않음) ---
+    serge-asset/               # `web/`의 파일 하나 → 해시 주소와 이미지 크기. `web_asset!`과 `serge-content`가 함께 씀 (제안, 2026-12-25)
     serge-content/             # Markdown + TOML front matter → `serge-core`의 문서 모델(본문·목차·slug·하이라이팅 토큰)로 컴파일, Markdown 이미지 수집 (제안, 2026-12-08)
 
     # --- Native (GPU + 필수 CPU 폴백) 타깃 크레이트 ---
@@ -74,6 +75,7 @@ serge/
     - 이유: 빌드 의존성은 어느 타깃의 프로그램에도 링크되지 않아, 앱 코드에 `cfg`가 필요 없습니다. `build.rs`는 wasm 컴파일보다 먼저, 따라서 `web/`을 복사하기 전에 돌므로 Markdown 이미지가 `web/content/`에 제때 있습니다. 문서의 오류는 무엇을 컴파일하기 전에 나옵니다.
     - 고르지 않은 방식: export 때 실행하기. 웹 빌드가 이미 `web/`을 복사한 뒤이고, `static` 컴포넌트는 wasm으로도 컴파일되므로 앱이 문서를 읽는 코드마다 `cfg`를 달아야 합니다. `serge-macros`의 매크로로 하기는 모든 serge 앱이 syntect를 컴파일하게 만듭니다.
     - `serge-content`는 `serge-core`에 의존하지 않습니다. 모델의 Rust 식을 글로 쓰고, 맞는지는 앱의 컴파일러가 확인합니다. 의존하면 빌드 스크립트용으로 `hyve`와 `tokio`를 한 번 더 컴파일합니다.
+    - `serge-asset` (제안, 2026-12-25): `web_asset!`이 파일의 해시 주소와 이미지 크기를 읽던 코드를 작은 크레이트로 옮겼습니다. proc macro 크레이트는 일반 함수를 내보낼 수 없어, 그대로 두면 `serge-content`가 같은 규칙(해시, EXIF 회전, SVG 크기)을 한 번 더 써야 합니다. 둘이 어긋나면 Markdown 이미지만 번들에 없는 주소를 가집니다.
     - 비용 (2026-12-25, Apple Silicon, rustc 1.100): 문서 100쪽을 흉내 낸 3.9MB의 식을 컴파일하는 데 1.6초입니다.
   - 앱의 정적 라우트가 그 모델을 `Prose` 노드로 그립니다. `Prose`는 이번 단계에서 웹·SSR 전용이며, 단일 UI 문법 원칙(`00-overview.md` §1, 이 문서 §2 "단일 반응성 및 UI 문법": 같은 `ui!` 트리가 모든 타깃에서 돎)의 예외입니다. 결정 기록은 `04-open-questions.md`의 "`Prose`"에 있습니다.
   - 쓰는 라이브러리는 §3 끝의 "사이트와 문서 파이프라인의 포크·의존성"에 있습니다. 아직 없는 크레이트입니다.
@@ -136,7 +138,7 @@ Wry 0.58.0의 의존성 가운데 `MPL-2.0` 크레이트가 `Cargo.lock`에 있�
 |---|---|---|
 | `serge-content` (Markdown) | `pulldown-cmark` (`0.13.6`, `MIT`) | 포크 후보. `=0.13.6`으로 고정해 의존하고 첫 패치 때 소스를 편입합니다. 이벤트 스트림을 중간 HTML 없이 타입 있는 문서 모델로 바꿉니다. |
 | `serge-content` (코드 하이라이팅) | `syntect` (`5.3.0`, `MIT`) | 외부 의존성. `default-features = false, features = ["parsing", "default-syntaxes", "yaml-load", "regex-fancy"]`로 순수 Rust 정규식(`fancy-regex`)을 써서 C 라이브러리(Oniguruma) 없이 빌드합니다. 쓰지 않는 테마와 HTML 출력은 뺐습니다(제안, 2026-12-25. 전에는 `default-fancy`). 문법의 출처와 라이선스는 아래 "하이라이팅 문법"에 있습니다. |
-| `web_asset!`(`serge-macros`) · `serge-content` (이미지 크기) | `imagesize` (`0.15.0`, `MIT`) | 외부 의존성. 파일 헤더만 읽어 너비·높이를 얻습니다. SVG는 `viewBox`를 직접 읽습니다. |
+| `serge-asset`: `web_asset!`과 `serge-content`의 이미지 크기 | `imagesize` (`0.15.0`, `MIT`) | 외부 의존성. 파일 헤더만 읽어 너비·높이를 얻습니다. SVG는 `viewBox`를 직접 읽습니다. |
 | 이미지 리사이즈·네이티브 디코딩 (나중) | `image` (`0.25`, `MIT OR Apache-2.0`. 확인 시 최신 `0.25.10`) | 외부 의존성. 이번 단계에서는 들이지 않고, srcset 반응형 이미지와 네이티브 이미지 프리미티브를 만들 때 씁니다. |
 | 사이트 검색 (정적 export 뒤의 빌드 도구) | Pagefind (`1.6.0`, `MIT`. crates.io `pagefind`) | 링크하지 않는 외부 빌드 도구. export한 폴더에 실행해 색인을 만들며, serge의 바이너리와 wasm에는 들어가지 않습니다. `serge-web-dev`가 정확히 이 버전을 찾습니다(제안, 2026-12-25, `03-adapters-and-pipeline.md` §3.6 "검색"). 색인할 영역은 `web::data_pagefind_body`로 표시하고, `/pagefind/pagefind.js`는 `inline_js`의 `import()`로 불러옵니다. |
 | head 수집기 (`serge-web-ssr`, hydrate 라우트의 클라이언트 제목은 `serge-web-dom`) | `leptos_meta` (`0.8`, `MIT`. 확인 시 `0.8.7`) | 레퍼런스. 같은 항목이 여럿이면 마지막 값을 씁니다. 원본은 `leptos`(`0.8`)에 의존하고, 그 부분을 `serge`의 뷰 스코프로 바꾸는 것은 원본의 내부를 바꾸는 개조입니다. 그래서 의존으로 들이지 않고 레퍼런스로 삼아 자체 구현하며, 가져온 코드에는 고지를 남깁니다(`hyperish/docs` `05-development-rules.md` §7의 8번, 위 §3.1의 `tachys`와 같음). |

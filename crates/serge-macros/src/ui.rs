@@ -566,6 +566,18 @@ fn item_call(item: &Item) -> TokenStream {
         } => {
             let v = prop_value(value, *value_span);
             let method = Ident::new(&format!("__{ns}"), name.span());
+            if let Some(data) = name
+                .to_string()
+                .strip_prefix("data_")
+                .filter(|_| ns == "web")
+            {
+                return match data_name(data) {
+                    Ok(attr) => quote_spanned! {name.span()=>
+                        .#method(::serge::__private::web::__data(#attr, #v))
+                    },
+                    Err(why) => syn::Error::new(name.span(), why).to_compile_error(),
+                };
+            }
             quote_spanned! {name.span()=> .#method(::serge::__private::#ns::#name(#v)) }
         }
         Item::Event {
@@ -590,6 +602,24 @@ fn item_call(item: &Item) -> TokenStream {
         }
         Item::Child(_) => unreachable!("children are folded in `node`"),
     }
+}
+
+/// The HTML attribute of `web::data_<name>`: `data-` and the name with `-`
+/// for `_`, as `web::aria_label` is `aria-label`.
+fn data_name(name: &str) -> std::result::Result<String, String> {
+    let html = name.replace('_', "-");
+    let plain = html
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !plain || html.is_empty() || html.starts_with('-') || html.ends_with('-') {
+        return Err(format!(
+            "`web::data_{name}` cannot be a `data-*` attribute: use lowercase ASCII letters, digits and `_` between words"
+        ));
+    }
+    if html == "serge" || html.starts_with("serge-") {
+        return Err("`data-serge-*` attributes belong to serge".into());
+    }
+    Ok(format!("data-{html}"))
 }
 
 /// A unit literal (`16px`, `1.5rem`) as a `Length` constructor.
@@ -957,6 +987,15 @@ fn punct(c: char) -> Punct {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_attributes_get_their_html_name() {
+        assert_eq!(data_name("pagefind_body").unwrap(), "data-pagefind-body");
+        assert_eq!(data_name("v2").unwrap(), "data-v2");
+        for bad in ["", "_x", "x_", "Upper", "이름", "serge_node", "serge"] {
+            assert!(data_name(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn format_specs_split_at_the_last_single_colon() {

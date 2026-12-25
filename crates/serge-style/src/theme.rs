@@ -348,7 +348,7 @@ impl Default for Palette {
 /// WCAG 2 AA minimum for it. Text is 4.5:1 (success criterion 1.4.3); the
 /// focus ring is a non-text indicator, 3:1 (1.4.11). Borders are not
 /// checked: they separate areas that differ in more than the line.
-pub const CONTRAST_PAIRS: [(ThemeColor, ThemeColor, f32); 18] = {
+pub const CONTRAST_PAIRS: [(ThemeColor, ThemeColor, f32); 22] = {
     use ThemeColor::*;
     [
         (Text, Background, 4.5),
@@ -367,6 +367,11 @@ pub const CONTRAST_PAIRS: [(ThemeColor, ThemeColor, f32); 18] = {
         (Success, Surface, 4.5),
         (Warning, Background, 4.5),
         (Warning, Surface, 4.5),
+        // The kinds of token in highlighted code.
+        (Muted, CodeBackground, 4.5),
+        (Primary, CodeBackground, 4.5),
+        (Success, CodeBackground, 4.5),
+        (Warning, CodeBackground, 4.5),
         (Focus, Background, 3.0),
         (Focus, Surface, 3.0),
     ]

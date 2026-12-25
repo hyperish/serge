@@ -8,8 +8,9 @@ use std::marker::PhantomData;
 use serge_style::{Fit, StyleProp};
 
 use super::{Link, Styled, attr};
-use crate::builder::{Build, Children, FixedValue, IntoProp, Set, Sited, Unset};
-use crate::element::{Attr, AttrValue, Element, Kind, Node, Site, Widget};
+use crate::builder::{Build, Children, FixedValue, IntoProp, Lit, Set, Sited, Unset};
+use crate::content::{Block, ColumnAlign, Document, Inline};
+use crate::element::{Attr, AttrValue, Element, Kind, Node, Prop, Site, Widget};
 use crate::form::{CellHeader, Loading, TextVariant, WebAsset};
 
 widgets! {
@@ -197,7 +198,11 @@ macro_rules! required {
 
         impl<$($p),+> Sited for $name<$($p),+> {
             fn __site(mut self, site: &'static Site) -> Self {
-                self.0.site = Some(site);
+                // A document's children are data: a template of its place
+                // would fit only the first document drawn there.
+                if self.0.kind != Kind::Prose {
+                    self.0.site = Some(site);
+                }
                 self
             }
         }
@@ -323,5 +328,189 @@ impl<S> Children for Disclosure<S> {
     fn __child(mut self, child: Element) -> Self {
         self.0.children.push(child.0);
         self
+    }
+}
+
+required! {
+    /// A document compiled from Markdown: `Prose { doc: page.body }`. The
+    /// web draws it with the widgets of a page of text; a native window
+    /// draws a box with its title, for now.
+    Prose => Prose,
+    D: ProseNeedsDocument(
+        "`Prose` needs the property `doc`",
+        "add `doc: page.body` to this `Prose {{ .. }}`"
+    )
+}
+
+impl<D> Prose<D> {
+    /// The document. Fixed when it is built.
+    pub fn doc(mut self, v: impl FixedValue<Document>) -> Prose<Set> {
+        let doc = v.fixed_value();
+        attr(&mut self.0, Attr::Text, Lit(doc.title), AttrValue::Str);
+        self.0.children = blocks(doc.blocks);
+        Prose(self.0, PhantomData)
+    }
+}
+
+fn node(w: Widget) -> Node {
+    Node::Widget(Box::new(w))
+}
+
+fn blocks(list: &'static [Block]) -> Vec<Node> {
+    let mut out = Vec::with_capacity(list.len());
+    for b in list {
+        // Loose words in a container: a list item's are its own.
+        if let Block::Plain(content) = b {
+            let mut span = Widget::new(Kind::Span);
+            words(&mut span, content);
+            out.push(node(span));
+        } else {
+            out.push(node(block(b)));
+        }
+    }
+    out
+}
+
+fn block(b: &'static Block) -> Widget {
+    match b {
+        Block::Heading { level, id, content } => {
+            let mut w = Widget::new(Kind::Heading);
+            w.form.level = *level;
+            attr(&mut w, Attr::Anchor, Lit(*id), AttrValue::Str);
+            words(&mut w, content);
+            w
+        }
+        Block::Paragraph(content) | Block::Plain(content) => {
+            let mut w = Widget::new(Kind::Paragraph);
+            words(&mut w, content);
+            w
+        }
+        Block::List { start, items } => {
+            let mut w = Widget::new(Kind::List);
+            w.form.ordered = start.is_some();
+            if let Some(n) = start.filter(|n| *n != 1) {
+                w.web.push(("start", Prop::Static(n.to_string())));
+            }
+            w.children = items.iter().map(|i| node(item(i))).collect();
+            w
+        }
+        Block::Code { lang, tokens } => {
+            let mut w = Widget::new(Kind::CodeBlock);
+            if !lang.is_empty() {
+                attr(&mut w, Attr::Language, Lit(*lang), AttrValue::Str);
+            }
+            w.attrs
+                .push((Attr::Tokens, Prop::Static(AttrValue::Tokens(tokens))));
+            w
+        }
+        Block::Table { align, head, rows } => {
+            let mut table = Widget::new(Kind::Table);
+            let mut top = Widget::new(Kind::TableHead);
+            top.children = vec![row(head, align, Some(CellHeader::Column))];
+            let mut body = Widget::new(Kind::TableBody);
+            body.children = rows.iter().map(|r| row(r, align, None)).collect();
+            table.children = vec![node(top), node(body)];
+            table
+        }
+        Block::Quote(inside) => {
+            let mut w = Widget::new(Kind::Quote);
+            w.children = blocks(inside);
+            w
+        }
+        Block::Rule => Widget::new(Kind::Rule),
+    }
+}
+
+fn item(content: &'static [Block]) -> Widget {
+    let mut w = Widget::new(Kind::ListItem);
+    for b in content {
+        match b {
+            Block::Plain(content) => words(&mut w, content),
+            b => add_child(&mut w, Element(node(block(b)))),
+        }
+    }
+    w
+}
+
+fn row(
+    cells: &'static [&'static [Inline]],
+    align: &[ColumnAlign],
+    header: Option<CellHeader>,
+) -> Node {
+    let mut row = Widget::new(Kind::TableRow);
+    for (i, cell) in cells.iter().enumerate() {
+        let mut w = Widget::new(Kind::TableCell);
+        w.form.header = header;
+        words(&mut w, cell);
+        let class = match align.get(i) {
+            Some(ColumnAlign::Center) => "serge-center",
+            Some(ColumnAlign::End) => "serge-end",
+            Some(ColumnAlign::Start) | None => "",
+        };
+        if !class.is_empty() {
+            w.web.push(("class", Prop::Static(class.into())));
+        }
+        row.children.push(node(w));
+    }
+    node(row)
+}
+
+/// Adds a sentence to a widget that takes text and inline widgets.
+fn words(w: &mut Widget, content: &'static [Inline]) {
+    for i in content {
+        let (kind, inside) = match i {
+            Inline::Text(text) => {
+                add_text(w, Lit(*text));
+                continue;
+            }
+            Inline::Code(text) => {
+                let mut code = Widget::new(Kind::Code);
+                add_text(&mut code, Lit(*text));
+                add_child(w, Element(node(code)));
+                continue;
+            }
+            Inline::Break => {
+                add_child(w, Element(node(Widget::new(Kind::Break))));
+                continue;
+            }
+            Inline::Image {
+                src,
+                size,
+                alt,
+                title,
+            } => {
+                let mut image = Widget::new(Kind::Image);
+                let file = WebAsset::__file(src, *size);
+                attr(&mut image, Attr::Source, Lit(file), AttrValue::Asset);
+                attr(&mut image, Attr::Alt, Lit(*alt), AttrValue::Str);
+                tooltip(&mut image, title);
+                add_child(w, Element(node(image)));
+                continue;
+            }
+            Inline::Strong(inside) => (Kind::Strong, inside),
+            Inline::Em(inside) => (Kind::Em, inside),
+            Inline::Strike(inside) => (Kind::Strike, inside),
+            Inline::Link {
+                href,
+                title,
+                content,
+            } => {
+                let mut link = Widget::new(Kind::Link);
+                attr(&mut link, Attr::Href, Lit(*href), AttrValue::Str);
+                tooltip(&mut link, title);
+                words(&mut link, content);
+                add_child(w, Element(node(link)));
+                continue;
+            }
+        };
+        let mut inline = Widget::new(kind);
+        words(&mut inline, inside);
+        add_child(w, Element(node(inline)));
+    }
+}
+
+fn tooltip(w: &mut Widget, title: &str) {
+    if !title.is_empty() {
+        w.web.push(("title", Prop::Static(title.into())));
     }
 }

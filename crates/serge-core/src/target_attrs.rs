@@ -29,6 +29,12 @@ pub mod web {
     pub fn role(v: impl IntoProp<String>) -> WebAttr {
         WebAttr("role", v.into_prop())
     }
+    /// What `web::data_pagefind_body: ""` expands to: `ui!` makes the name
+    /// (`data-pagefind-body`) and checks it.
+    #[doc(hidden)]
+    pub fn __data(name: &'static str, v: impl IntoProp<String>) -> WebAttr {
+        WebAttr(name, v.into_prop())
+    }
 }
 
 /// `native::name: value` in `ui!`: attributes of native targets.

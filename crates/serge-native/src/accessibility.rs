@@ -37,6 +37,10 @@ fn role(n: &NNode) -> Role {
     };
     match kind {
         Kind::View | Kind::Stack | Kind::Card | Kind::SkipLink => Role::GenericContainer,
+        Kind::Prose => Role::Document,
+        Kind::Quote => Role::Blockquote,
+        Kind::Rule => Role::Splitter,
+        Kind::Break => Role::LineBreak,
         Kind::Text => Role::Label,
         Kind::Button => Role::Button,
         Kind::Link => Role::Link,
@@ -49,8 +53,8 @@ fn role(n: &NNode) -> Role {
         // One text is read as text; a sentence of several pieces holds them.
         Kind::Paragraph if n.form.mixed => Role::Paragraph,
         Kind::Paragraph => Role::Label,
-        Kind::Strong | Kind::Em | Kind::Code | Kind::Span if n.form.mixed => Role::GenericContainer,
-        Kind::Strong | Kind::Em | Kind::Code | Kind::Span => Role::Label,
+        _ if kind.is_inline() && n.form.mixed => Role::GenericContainer,
+        Kind::Strong | Kind::Em | Kind::Code | Kind::Span | Kind::Strike => Role::Label,
         Kind::CodeBlock => Role::Code,
         Kind::List => Role::List,
         Kind::ListItem => Role::ListItem,

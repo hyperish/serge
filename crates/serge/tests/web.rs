@@ -129,8 +129,88 @@ fn wrapped_and_positioned_views_get_the_native_boxes() {
 #[path = "support/content.rs"]
 mod content;
 
+#[path = "support/document.rs"]
+mod document;
+
 /// What server rendering writes for `content::Content` (`tests/ssr.rs`).
 const CONTENT: &str = include_str!("fixtures/content.html");
+const PROSE: &str = include_str!("fixtures/prose.html");
+
+/// A page from Markdown is the server's bytes too: built, cloned from the
+/// templates that made, and adopted without rebuilding its elements.
+#[wasm_bindgen_test]
+fn a_document_matches_server_html_new_cloned_and_hydrated() {
+    let marked = PROSE
+        .strip_prefix("<!--region-->")
+        .and_then(|h| h.strip_suffix("<!--/region-->"));
+    let expected = parity::without_server_marks(marked.unwrap_or(PROSE));
+    let c = container();
+    let twice = signal(false);
+    let m = mount(&c, Scope::root(), move || {
+        ui! {
+            View {
+                document::Guide {}
+                if twice() { document::Guide {} }
+            }
+        }
+    });
+    let bare = |html: String| {
+        html.replace("<!--region-->", "")
+            .replace("<!--/region-->", "")
+    };
+    let html = bare(c.first_element_child().unwrap().inner_html());
+    assert_eq!(html, bare(expected.clone()));
+    let templates = m.stats().templates;
+    twice.set(true);
+    let html = bare(c.first_element_child().unwrap().inner_html());
+    assert_eq!(html, bare(expected.repeat(2)));
+    assert_eq!(m.stats().templates, templates, "the clones made templates");
+    m.unmount();
+    c.remove();
+
+    // Another page where the first was drawn, as a router does.
+    let c = container();
+    let path = signal("/docs");
+    let m = mount(&c, Scope::root(), move || {
+        ui! {
+            for page in document::PAGES.iter().find(|p| p.path == path()) {
+                key: page.path,
+                document::Document { page: page }
+            }
+        }
+    });
+    let links = || c.query_selector_all(".serge-prose a").unwrap().length();
+    assert_eq!(links(), 2);
+    path.set("/docs/guide");
+    assert_eq!(c.query_selector_all(".serge-prose").unwrap().length(), 1);
+    let drawn = c.query_selector(".serge-prose").unwrap().unwrap();
+    assert_eq!(drawn.outer_html(), bare(expected.clone()));
+    m.unmount();
+    c.remove();
+
+    let c = container();
+    c.set_inner_html(PROSE);
+    let find = |selector: &str| c.query_selector(selector).unwrap().unwrap();
+    let before = [
+        ".serge-prose",
+        ".serge-kw",
+        "h3",
+        "blockquote li",
+        "td code",
+        "del",
+    ];
+    let elements = before.map(find);
+    let m = hydrate(&c, Scope::root(), || ui! { document::Guide {} });
+    for (selector, element) in before.into_iter().zip(elements) {
+        assert!(
+            element.is_same_node(Some(find(selector).as_ref())),
+            "{selector} was rebuilt"
+        );
+    }
+    assert_eq!(c.inner_html(), parity::without_server_marks(PROSE));
+    m.unmount();
+    c.remove();
+}
 
 /// The content widgets are the server's bytes when the browser builds them:
 /// the first time (each place makes its template), and again from the

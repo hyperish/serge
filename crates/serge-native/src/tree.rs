@@ -390,6 +390,19 @@ pub(crate) fn mount(ui: &Rc<Shared>, node: Node, parent: usize, view: &View) {
         // A link past the navigation is for a keyboard on a web page; a
         // native screen reader goes to the landmarks.
         Node::Widget(w) if w.kind == Kind::SkipLink => {}
+        // Formatted text in a paragraph is not drawn here yet: a box with
+        // the document's title takes its place.
+        Node::Widget(mut w) if w.kind == Kind::Prose => {
+            serge_core::warn_once(|| {
+                let title = w.attr(Attr::Text).map(Prop::get);
+                let title = title.as_ref().map_or("", AttrValue::as_str);
+                format!(
+                    "a native window shows only the title of the document `{title}`: `Prose` is drawn on the web"
+                )
+            });
+            w.children.clear();
+            mount_widget(ui, *w, parent, view);
+        }
         Node::Widget(w) => mount_widget(ui, *w, parent, view),
         Node::Text(text) => {
             let id = ui.with(|t| t.alloc(NKind::Text, Some(parent), view.clone()));

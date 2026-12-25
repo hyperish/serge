@@ -249,7 +249,7 @@ fn Doc(page: Path<String>) -> Element {
     let path = format!("/docs/{}", page.as_str());
     let page = PAGES.iter().find(|p| p.path == path).expect("a listed page");
     ui! {
-        Head { title: page.title, description: page.description, redirect_from: page.redirects() }
+        Head { title: page.title, description: page.description, redirect_from: page.redirect_from }
         View { role: Role::Article, web::data_pagefind_body: "",
             Heading { level: 1, "{page.title}" }
             Prose { doc: page.body }

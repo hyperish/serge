@@ -63,7 +63,10 @@ fn measured(n: &NNode) -> bool {
         | Kind::Input
         | Kind::Checkbox
         | Kind::CodeBlock
-        | Kind::Image => true,
+        | Kind::Image
+        | Kind::Prose
+        | Kind::Rule
+        | Kind::Break => true,
         _ if kind.is_inline() => true,
         _ => kind.is_rich() && !n.form.mixed,
     }
@@ -303,7 +306,8 @@ pub(crate) fn layout(tree: &mut Tree, text: &mut TextSystem) -> Vec<(usize, Rect
                 let (w, h) = size(if t.is_empty() { " " } else { t }, None);
                 (w + 2.0, h)
             }
-            (_, NKind::Widget(Kind::Image)) => {
+            (_, NKind::Widget(Kind::Rule | Kind::Break)) => (0.0, 1.0),
+            (_, NKind::Widget(Kind::Image | Kind::Prose)) => {
                 let (w, h) = image_size(n);
                 let shown = max.map_or(w, |m| {
                     if matches!(hint, WidthHint::Exact(_)) {
@@ -543,7 +547,10 @@ fn draw(
         | Kind::Table
         | Kind::TableHead
         | Kind::TableBody
-        | Kind::SkipLink => {}
+        | Kind::SkipLink
+        | Kind::Quote
+        | Kind::Rule
+        | Kind::Break => {}
         // Its runs are drawn with its children.
         Kind::Heading | Kind::Paragraph | Kind::ListItem | Kind::TableCell if n.form.mixed => {}
         Kind::TableRow => out.push(ScenePrimitive::Quad {
@@ -552,7 +559,7 @@ fn draw(
             radius: 0.0,
         }),
         // Its place, and what it shows in words.
-        Kind::Image => {
+        Kind::Image | Kind::Prose => {
             out.push(ScenePrimitive::Quad {
                 rect,
                 color: theme.code_background,
@@ -564,9 +571,12 @@ fn draw(
                 width: 1.0,
                 radius,
             });
-            let alt = n.attr(Attr::Alt).map_or("", |v| v.as_str());
+            let words = match kind {
+                Kind::Image => n.attr(Attr::Alt).map_or("", |v| v.as_str()),
+                _ => n.text(),
+            };
             let small = 14.0;
-            let l = text.layout_ref(alt, small, 400, line, Some((c.width - 16.0).max(1.0)));
+            let l = text.layout_ref(words, small, 400, line, Some((c.width - 16.0).max(1.0)));
             out.push(ScenePrimitive::PushClip(rect));
             out.extend(l.primitives(Point::new(c.x + 8.0, c.y + 8.0), theme.muted));
             out.push(ScenePrimitive::PopClip);
@@ -605,6 +615,7 @@ fn draw(
         | Kind::Em
         | Kind::Code
         | Kind::Span
+        | Kind::Strike
         | Kind::CodeBlock
         | Kind::ListItem
         | Kind::TableCell => {
