@@ -41,6 +41,12 @@ together. Entries that break existing users start with **Breaking:**.
   with the document's title for now.
 - `web::data_*` sets a `data-*` attribute, and the classes `serge-no-script`
   and `serge-script-only` show a widget only without or only with JavaScript.
+- `hyve dev` and `hyve-serge dev --web` show `static` pages, which the
+  browser does not draw: for an app that has them, a development build runs
+  the app's exporter too, and the dev server answers with its HTML. Saving a
+  Markdown page reloads it, unknown addresses get the app's 404 page, and a
+  build or an export that fails leaves the last good one. Apps without
+  `static` routes build as before.
 - A static export checks every `href` and `src` of its pages: each leads to a
   file of the site, with its anchor, or to another host.
   `site = { link_hosts = [".."] }` lists the hosts pages may link to.
@@ -56,6 +62,9 @@ together. Entries that break existing users start with **Breaking:**.
   variants, `Kind::ALL` is longer, `Kind::html` is gone (use `Kind::shape`),
   and `Widget::resolve_style`, `serge_native_text`'s `layout`, `layout_ref`
   and `measure` take one more argument.
+- **Breaking:** in `serge-web-dev`, `DevServer::development` and
+  `DevServer::replace` take a `DevBuild`, which `build_dev` makes, instead of
+  a folder.
 - Hidden files in `web/` (`.gitignore`, `.DS_Store`) are no longer copied
   into the bundle.
 - In `ui!` text without arguments, `{{` and `}}` are the braces `{` and `}`,

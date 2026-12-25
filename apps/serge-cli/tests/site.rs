@@ -1,7 +1,8 @@
 //! The site fixture (`apps/serge-site`) through `hyve-serge`: its pages by
-//! delivery mode, exported from its library (§3.2, §3.3), and `public/`
-//! files at their own addresses in the dev server and the production
-//! bundle (§3.5 of `docs/03-adapters-and-pipeline.md`).
+//! delivery mode, exported from its library (§3.2, §3.3), in the production
+//! bundle and in the dev server (§3.6), and `public/` files at their own
+//! addresses in both (§3.5 of `docs/03-adapters-and-pipeline.md`). What a
+//! save does to the dev server is in `dev_pages.py`.
 #![allow(missing_docs)]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -470,13 +471,11 @@ fn build_into(out: &Path, site: &Path) {
     );
 }
 
-/// The dev server serves `public/` at the same addresses.
-#[test]
-fn the_dev_server_serves_public_files_at_their_own_addresses() {
-    let port = 19_000 + (std::process::id() % 900) as u16;
+/// The dev server on the site, stopped when `check` returns.
+fn with_dev_server(check: impl FnOnce(&str)) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_hyve-serge"))
         .args(["dev", "--web", "--no-watch", "-p", "serge-site"])
-        .args(["--port", &port.to_string()])
+        .args(["--port", "0"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("HYVE_STAGE_LIFELINE", "stdin")
         .stdin(Stdio::piped())
@@ -500,19 +499,72 @@ fn the_dev_server_serves_public_files_at_their_own_addresses() {
         let _ = child.kill();
         panic!("never served:\n{}", reader.join().unwrap());
     };
-    let (status, body) = get(&addr, "/.well-known/security.txt");
-    assert!(status.contains(" 200 "), "{status}");
-    assert_eq!(String::from_utf8(body).unwrap(), SECURITY_TXT);
-    // And `web_asset!` files by hash, while that is their hash.
-    let card = std::fs::read("../serge-site/web/img/card.png").unwrap();
-    let sha = serge_web_ssr::digest(&card);
-    let (status, body) = get(&addr, &format!("/assets/{sha}/card.png"));
-    assert!(status.contains(" 200 ") && body == card, "{status}");
-    let other = "0".repeat(64);
-    let (status, _) = get(&addr, &format!("/assets/{other}/card.png"));
-    assert!(status.contains(" 404 "), "{status}");
+    check(&addr);
     drop(child.stdin.take());
     let status = child.wait().unwrap();
     let said = reader.join().unwrap();
     assert!(status.success(), "{status}\n{said}");
+}
+
+/// The dev server serves `public/` at the same addresses, and `web_asset!`
+/// files by hash, while that is their hash.
+#[test]
+fn the_dev_server_serves_public_files_at_their_own_addresses() {
+    with_dev_server(|addr| {
+        let (status, body) = get(addr, "/.well-known/security.txt");
+        assert!(status.contains(" 200 "), "{status}");
+        assert_eq!(String::from_utf8(body).unwrap(), SECURITY_TXT);
+        let card = std::fs::read("../serge-site/web/img/card.png").unwrap();
+        let sha = serge_web_ssr::digest(&card);
+        let (status, body) = get(addr, &format!("/assets/{sha}/card.png"));
+        assert!(status.contains(" 200 ") && body == card, "{status}");
+        let other = "0".repeat(64);
+        let (status, _) = get(addr, &format!("/assets/{other}/card.png"));
+        assert!(status.contains(" 404 "), "{status}");
+    });
+}
+
+/// The dev server answers with the pages a build would write, though the
+/// wasm draws only `/search`: each with its title and head, the app's
+/// stylesheet and the reload script, and the app's 404 page elsewhere.
+#[test]
+fn the_dev_server_shows_the_exported_pages() {
+    with_dev_server(|addr| {
+        let page = |path: &str, status: &str| {
+            let (said, body) = get(addr, path);
+            assert!(said.contains(status), "{path}: {said}");
+            String::from_utf8(body).unwrap()
+        };
+        for path in PAGES {
+            let html = page(path, " 200 ");
+            let canonical =
+                format!(r#"<link rel="canonical" href="https://site.serge.example{path}">"#);
+            assert!(html.contains(&canonical), "{path}: {html}");
+            assert_eq!(html.matches("<h1").count(), 1, "{path}: {html}");
+            // Only the page the browser takes over loads the program.
+            let hydrated = path == "/search";
+            for mark in ["type=\"module\"", "data-serge-prerendered"] {
+                assert_eq!(html.contains(mark), hydrated, "{path}: {mark}: {html}");
+            }
+            assert!(html.contains("/__serge/events"), "{path}: {html}");
+            let sheet = html
+                .split(r#"<link rel="stylesheet" id="serge-style" href=""#)
+                .nth(1)
+                .unwrap_or_else(|| panic!("{path} has no stylesheet: {html}"));
+            let css = page(&sheet[..sheet.find('"').unwrap()], " 200 ");
+            assert!(css.starts_with("/* serge.css: "), "{css}");
+        }
+        let install = page("/docs/install", " 200 ");
+        assert!(install.contains("<title>Install · Serge site</title>"));
+        assert!(install.contains(STATIC_ONLY), "{install}");
+        // As the router reads an address: a slash at the end and a query
+        // change nothing.
+        assert_eq!(page("/docs/install/?from=mail", " 200 "), install);
+        assert_eq!(page("/index.html", " 200 "), page("/", " 200 "));
+        for path in ["/nope", "/docs/nope"] {
+            let html = page(path, " 404 ");
+            assert!(html.contains("This page is not here"), "{path}: {html}");
+            assert!(html.contains("/__serge/events"), "{path}: {html}");
+        }
+    });
 }

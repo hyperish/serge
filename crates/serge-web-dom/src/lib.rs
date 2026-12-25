@@ -63,9 +63,10 @@ pub fn preferred_theme() -> Theme {
     if dark { Theme::DARK } else { Theme::LIGHT }
 }
 
-/// Adds `serge.css` for `palette` unless the page has it: the production
-/// build links it in every page's head (`<link id="serge-style">`), so this
-/// is the fallback for pages without one (the dev server, a custom shell).
+/// Adds `serge.css` for `palette` unless the page has it: a build that
+/// exports the app's pages links it in every page's head
+/// (`<link id="serge-style">`), so this is the fallback for pages without
+/// one (the dev server of an app without `static` routes, a custom shell).
 fn install_styles(palette: &Palette) {
     let doc = document();
     if doc.get_element_by_id(STYLESHEET_ID).is_some() {
@@ -404,7 +405,7 @@ pub fn follow_head_title(fallback: &str) -> Rc<HeadTitle> {
 /// The listed paths of parameterised `hydrate` routes, from the data block
 /// the builder writes into the page (`docs/03-adapters-and-pipeline.md`
 /// §3.2): only they match those routes here. Without the block (the dev
-/// server), every path of the pattern matches. [`run`] calls it; public for
+/// server of an app it does not export), every path of the pattern matches. [`run`] calls it; public for
 /// the browser tests.
 #[doc(hidden)]
 pub fn apply_listed_paths(doc: &web_sys::Document, app: &serge_router::Assembled) {

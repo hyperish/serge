@@ -13,7 +13,8 @@
 //! `stages` answers `hyve` (first line: serge's version, then one stage per
 //! line; `dev` only when the workspace has an app). `build` bundles every web app (`[package.metadata.serge] web =
 //! true`) for the browser into `target/serge/<package>/`, release unless
-//! `--debug`. `dev --web` builds the app, serves it with SPA fallback,
+//! `--debug`. `dev --web` builds the app, serves it with SPA fallback and,
+//! for an app with `static` routes, the pages its exporter makes,
 //! proxies the API prefix to an orbic server (`--api-proxy
 //! http://127.0.0.1:3000/v1`, or `api_proxy` in `hyve.toml`'s `[serge]`
 //! table: the URL's path is the proxied prefix), and rebuilds and reloads
@@ -123,7 +124,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some((s, rest)) if s == "build" => build(rest),
-        // `build`'s own child: loads an app library's page exporter.
+        // The child of `build` and `dev`: loads an app library's page exporter.
         Some((s, [dylib, request, output])) if s == serge_web_dev::EXPORT_HOST_ARG => {
             let code = serge_web_dev::run_library_exporter(
                 std::path::Path::new(dylib),
@@ -548,24 +549,15 @@ fn dev_web(o: &Opts, native: Option<()>) -> Result<(), Fail> {
     window.lifeline();
     let ws = workspace()?;
     let app = ws.web_app(o.package.as_deref())?.clone();
-    let build = || -> Result<tempfile::TempDir, Fail> {
-        let dir = tempfile::Builder::new()
-            .prefix("serge-web-")
-            .tempdir()
-            .map_err(dev_error)?;
-        serge_web_dev::build_web(
-            &ws,
-            &app,
-            &BuildOptions {
-                release: o.release,
-                features: o.features.clone(),
-                out_dir: Some(dir.path().into()),
-                export_host: None,
-                site_dir: None,
-            },
-        )?;
-        Ok(dir)
+    let opts = BuildOptions {
+        release: o.release,
+        features: o.features.clone(),
+        // An app with `static` routes has its pages exported by its library,
+        // in a process of this tool.
+        export_host: std::env::current_exe().ok(),
+        ..BuildOptions::default()
     };
+    let build = || serge_web_dev::build_dev(&ws, &app, &opts);
     let started = Instant::now();
     let bundle = build()?;
     eprintln!(
@@ -645,10 +637,9 @@ fn dev_web(o: &Opts, native: Option<()>) -> Result<(), Fail> {
                 );
                 server.replace(next);
             }
-            Err(Fail::Error(e)) => {
+            Err(e) => {
                 eprintln!("hyve-serge: rebuild failed (the page keeps the last build): {e}")
             }
-            Err(e) => return Err(e),
         }
     }
 }

@@ -281,7 +281,7 @@ fn Doc(page: Path<String>) -> Element {
 - **코드 블록**: 언어는 `rust`, `toml`, `sh`, `ts`, `js`, `json`, `sql`, `text`이고 흔한 별명(`rs`, `bash`, `shell`, `typescript`, `javascript`, `txt`)도 됩니다. 언어를 적지 않으면 색 없이 냅니다. 모르는 언어는 오류입니다. 토큰은 `keyword`, `string`, `comment`, `constant`, `type`, `function` 여섯이고 `<span class="serge-kw">`처럼 짧은 클래스로 나갑니다. 색은 테마 역할(`Primary`, `Success`, `Muted`, `Warning`)이고, 그 역할과 `CodeBackground`의 짝을 팔레트의 AA 검사에 더합니다.
 - **금지 문구**: `Content::new().forbid("production-ready").build()`처럼 앱이 정한 문구가 파일에 나오면(대소문자와 줄바꿈 무시) 그 줄을 가리키는 오류입니다. 문서가 그 문구를 써야 하면 `allow_claims = ["production-ready"]`로 허용합니다. serge는 문구를 정하지 않습니다. Markdown 밖의 페이지, meta, JSON-LD에 거는 정직성 검사는 아직 없습니다(`05-implementation-plan.md` §5).
 - **오류**: 한 번에 모든 파일의 문제를 `content/docs/install.md:4:9` 꼴의 위치, 그 줄, 고치는 법과 함께 보이고 빌드를 멈춥니다.
-- **개발**: `hyve dev`는 `content/`의 변경도 보고 다시 빌드하므로 문서의 오류가 바로 나옵니다. 다만 개발 서버는 `static` 라우트를 그리지 않습니다. 그런 주소는 not-found 화면입니다(2026-12-25에 `apps/serge-site`로 확인). `static_route`는 wasm 빌드에서 화면을 빼고, 개발 서버는 wasm만 만들고 페이지를 내보내지 않기 때문입니다. 문서의 모양은 `hyve build`가 쓴 폴더로 봅니다(`05-implementation-plan.md` §5).
+- **개발**: `hyve dev`는 `content/`의 변경도 보고 다시 빌드하므로 문서의 오류가 바로 나옵니다. `static` 페이지도 `hyve build`가 쓸 HTML 그대로 보이고, 파일을 저장하면 브라우저가 다시 불러옵니다. 오류가 있으면 터미널에 알리고 마지막으로 성공한 페이지를 남깁니다(제안, 2026-12-25, [개발 서버의 페이지](03-adapters-and-pipeline.md#dev-pages)). 링크 검사와 검색 색인은 `hyve build`에만 있습니다.
 - **지금 코드 (2026-12-25, 공개 전)**: 위 규칙대로입니다.
   - 컴파일러는 `crates/serge-content`(front matter는 `front.rs`, 본문은 `markdown.rs`, 하이라이팅은 `highlight.rs`)이고, 모델은 `crates/serge-core/src/content.rs`, `Prose`는 `crates/serge-core/src/widgets/content.rs`입니다.
   - 문서 하나(`crates/serge-content/tests/site/`)를 Markdown에서 두 렌더러의 HTML까지 검사합니다. 컴파일한 식은 `crates/serge/tests/support/document.in`, HTML은 `crates/serge/tests/fixtures/prose.html`이고, SSR과 브라우저(새로 만듦, 복제, 하이드레이션)가 같은 바이트를 냅니다.
@@ -395,6 +395,7 @@ pub fn ExportIsland(state: ExportStatus) -> LiveActivity {
     - **변수가 없을 때**: `hyve-serge`를 직접 실행하거나 `hyve build`, `hyve dev --no-install`로 부르면 설치하지 않고 설치 명령을 알립니다. `HYVE_TOOLS`만 있으면 그 폴더에 이미 있는 것은 씁니다.
     - **알림과 확인**: 설치하기 전에 무엇을 하는지 한 줄로 알리고 `cargo`와 `rustup`의 출력을 그대로 보여 줍니다. 설치하는 프로그램의 표준 입력은 비어 있습니다. 설치한 뒤 한 번 다시 확인하고, 그래도 맞지 않으면 설치한 폴더를 알리고 오류로 끝냅니다.
   - **Phase 1 프로토타입 (2026-11-25)**: 소스가 바뀌면 다시 빌드하고 페이지를 새로 고칩니다(상태 보존 HMR은 **미완**). 웹 앱은 매니페스트의 `[package.metadata.serge] web = true`로 표시하고, 번들은 `target/serge/<패키지>/`에 생깁니다. 앱의 `web/` 폴더(있으면 `index.html` 포함)를 번들에 복사합니다.
+  - **`static` 라우트 (제안, 2026-12-25)**: `static` 라우트가 있는 앱은 개발 빌드도 페이지를 export해 서빙합니다. 어느 앱인지, 무엇을 답하는지는 [개발 서버의 페이지](03-adapters-and-pipeline.md#dev-pages)에 있습니다.
 - **네이티브 앱 로컬 실행**. `hyve dev --native`는 데스크톱 앱을 빌드해 창을 엽니다. `hyve-state`를 보존하는 네이티브 핫리로드와 모바일 타깃 선택(`--ios`, `--android`)은 후속 단계의 목표입니다.
 - **옵션 없는 `dev`가 띄우는 것 (제안, 2026-12-02)**: `hyve init`이 무엇을 만들지 묻고 고른 것만 쓰게 되었고, 만든 뒤 옵션 없는 `hyve dev`가 고른 것을 띄워야 합니다(`hyve/docs/01-dx-and-dsl.md` §2 "`init`이 묻는다", 사용자가 2026-12-02에 확정). 그 약속 가운데 UI 쪽을 `serge`의 `dev` 단계가 지킵니다. 아래 방식은 제안입니다.
   - 앱의 `[package.metadata.serge]`가 정합니다. `web = true`면 페이지를, `desktop = true`면 데스크톱 창을 띄우고, 둘 다면 둘 다 띄웁니다. `desktop`은 새 키입니다.

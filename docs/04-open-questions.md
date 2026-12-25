@@ -138,7 +138,14 @@
 - **문서의 자리와 부르는 방법: `content/`와 `build.rs`** (제안, 2026-12-25)
   - **결정**: 앱의 `build.rs`가 `serge_content::build()`를 부르고, `serge::content!()`가 결과를 `&'static [Page]`로 넣습니다. [Markdown 문서](01-dx-and-dsl.md#markdown) · [이유와 고르지 않은 방식](02-architecture.md)
   - **앞 기록의 빈 곳을 채운 것**: 2026-12-08의 계획은 front matter의 이름만 정하고 `status`와 `allow_claims`의 뜻은 적지 않았습니다. `status`는 문서가 다루는 것의 단계(`alpha`·`preview`·`stable`)로, `allow_claims`는 앱이 정한 금지 문구의 문서별 예외로 정했습니다.
-  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전). 개발 서버가 `static` 라우트를 그리지 않아, 문서의 모양은 아직 `hyve build`의 폴더로만 봅니다.
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전).
+- **개발 서버의 `static` 페이지** (제안, 2026-12-25)
+  - **결정**: 개발 빌드도 앱의 exporter를 돌리고, 개발 서버가 `static`·`hydrate` 페이지의 HTML을 서빙합니다. `static` 라우트가 있는 앱만 그렇게 합니다. 호스트용 라이브러리는 wasm과 한 번의 `cargo build`로 만듭니다. [개발 서버의 페이지](03-adapters-and-pipeline.md#dev-pages)
+  - **고르지 않은 방식**:
+    - 개발용 wasm에만 `static` 라우트를 남겨 브라우저가 그리기. export가 필요 없지만, 보는 것이 배포할 HTML이 아니고 `static` 페이지에서 없어야 할 wasm이 돕니다. 라우터의 동작도 개발과 프로덕션이 달라집니다.
+    - exporter가 있는 앱을 모두 export하기. 규칙은 단순하지만 템플릿 앱의 첫 `hyve dev`가 쓰지 않을 네이티브 빌드를 기다립니다.
+    - 라이브러리를 두 번째 `cargo build`로 만들기. 처음과 저장 때 모두 두 빌드의 시간을 더합니다. `apps/serge-site`에서 빈 폴더의 첫 빌드가 17.6초(한 번에 하면 12.8초), `.md` 저장 뒤의 빌드가 1.39초(한 번에 하면 0.79초)였습니다(2026-12-25, Apple M5 Pro, 번갈아 잰 가운데값).
+  - **구현 상태**: 구현했습니다(2026-12-25, 공개 전).
 - **정적 export의 링크 검사와 검색** (제안, 2026-12-25)
   - **결정**: export는 모든 `href`·`src`가 폴더의 파일이나 허용한 호스트로 풀릴 때만 끝납니다. 바깥 링크의 호스트 목록(`site.link_hosts`)은 적은 앱에만 적용합니다. 검색은 `site.search = true`로 켜고 Pagefind 1.6.0을 정확한 버전으로 씁니다. [정적 export](03-adapters-and-pipeline.md#static-export)
   - **고르지 않은 방식**: `link_hosts`가 없으면 바깥 링크를 모두 거절하기. 새 사이트의 첫 바깥 링크에서 빌드가 멈춥니다. 표시(`data-pagefind-body`)가 있으면 저절로 색인하기. 표시를 빠뜨리면 검색이 조용히 비므로 켜는 것을 명시하게 했습니다.

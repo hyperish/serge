@@ -1,16 +1,18 @@
-//! The HTML documents of a production build, made from the app shell
+//! The HTML documents of a build, made from the app shell
 //! (`docs/03-adapters-and-pipeline.md` §3.2, §3.4): a `static` page has no
 //! module script, a `hydrate` page keeps it and is marked prerendered, and
 //! both get the page's title and head. Every document links `serge.css`
 //! from the shell ([`link_stylesheet`]), so a `static` page has the same
-//! styles and follows the OS theme without wasm.
+//! styles and follows the OS theme without wasm. A production build writes
+//! them ([`crate::production`]), the dev server answers with them
+//! ([`crate::dev`]).
 
 use std::collections::BTreeMap;
 
 use serge_core::css::STYLESHEET_ID;
 use serge_router::Delivery;
 use serge_web_ssr::escape_html;
-use serge_web_ssr::export::{ExportPage, ExportRoute};
+use serge_web_ssr::export::{ExportPage, ExportResult, ExportRoute};
 
 use crate::Error;
 
@@ -20,9 +22,121 @@ const ROOT: &str = "<div id=\"serge-root\"></div>";
 /// `hydrate` routes for the client router.
 pub(crate) const LISTED_ID: &str = "serge-listed";
 
+/// How an address of the app is answered.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Served {
+    /// With the app shell: the browser draws the route (`csr`).
+    Shell,
+    /// The host renders the route at request time (Cargo `ssr`).
+    Ssr,
+    /// With the document of an exported path.
+    Document(String),
+}
+
+/// What an app's answer to export v2 becomes.
+#[derive(Debug)]
+pub(crate) struct Documents {
+    /// The shell the documents are made from: linking `serge.css` when the
+    /// app gave one.
+    pub shell: String,
+    /// The shell a `csr` route is answered with, which also says which
+    /// paths are listed.
+    pub app_shell: String,
+    /// The patterns drawn by the browser or rendered by the host, and each
+    /// exported path, in matching order.
+    pub routes: Vec<(String, Served)>,
+    /// The not-found page (a static site's `404.html`).
+    pub not_found: Option<String>,
+}
+
+/// The documents of `result`, made from `shell`; `stylesheet` is the URL of
+/// the app's `serge.css`.
+pub(crate) fn documents(
+    shell: &str,
+    result: &ExportResult,
+    stylesheet: Option<&str>,
+) -> Result<Documents, Error> {
+    // Every page links the app's `serge.css`, so it has its theme and widget
+    // styles before any script runs, and a `static` page has them with none
+    // (docs/03-adapters-and-pipeline.md §1.1).
+    let shell = match stylesheet {
+        Some(url) => link_stylesheet(shell, url),
+        None => shell.to_owned(),
+    };
+    let listed = listed_block(&result.routes);
+    let listed = listed.as_deref();
+    let mut routes = Vec::new();
+    for route in &result.routes {
+        if route.ssr {
+            routes.push((route.pattern.clone(), Served::Ssr));
+            continue;
+        }
+        if route.delivery == Delivery::Csr {
+            routes.push((route.pattern.clone(), Served::Shell));
+            continue;
+        }
+        if route.guarded {
+            return Err(Error::new(format!(
+                "cannot generate protected route {} as static HTML",
+                route.pattern
+            )));
+        }
+        for path in &route.paths {
+            let page = result
+                .pages
+                .iter()
+                .find(|p| p.path.as_deref() == Some(path))
+                .ok_or_else(|| Error::new(format!("the app exported no page for {path}")))?;
+            let html = document(&shell, page, route.delivery, listed)?;
+            routes.push((path.clone(), Served::Document(html)));
+        }
+    }
+    // Hydrated unless the app made it static: the client draws the same
+    // not-found screen at any unknown address.
+    let delivery = match result.not_found {
+        Delivery::Static => Delivery::Static,
+        _ => Delivery::Hydrate,
+    };
+    let not_found = result
+        .pages
+        .iter()
+        .find(|p| p.path.is_none())
+        .map(|page| document(&shell, page, delivery, listed))
+        .transpose()?;
+    Ok(Documents {
+        app_shell: app_shell(&shell, listed),
+        shell,
+        routes,
+        not_found,
+    })
+}
+
+/// The app's `index.html` as every page needs it. `color-scheme` lets the
+/// browser paint the OS's light or dark canvas before `serge.css` arrives.
+/// With `own_icon`, `public/favicon.ico` answers the browser, so no page
+/// needs the shell's empty icon (§3.4).
+pub(crate) fn prepare_shell(index: &str, own_icon: bool) -> Result<String, Error> {
+    if !index.contains("</head>") {
+        return Err(Error::new("index.html needs a head element"));
+    }
+    let shell = if index.contains("name=\"color-scheme\"") {
+        index.to_owned()
+    } else {
+        insert_head(
+            index,
+            "<meta name=\"color-scheme\" content=\"light dark\">\n",
+        )
+    };
+    Ok(if own_icon {
+        drop_empty_icon(&shell)
+    } else {
+        shell
+    })
+}
+
 /// The document for `page` delivered as `delivery`. `listed` is the data
 /// block of [`listed_block`], for pages that load the app.
-pub(crate) fn document(
+fn document(
     shell: &str,
     page: &ExportPage,
     delivery: Delivery,
@@ -48,7 +162,7 @@ pub(crate) fn document(
 
 /// The shell linking the app's `serge.css` at `url`. The runtime injects
 /// no copy into a page that has it (`serge-web-dom`).
-pub(crate) fn link_stylesheet(shell: &str, url: &str) -> String {
+fn link_stylesheet(shell: &str, url: &str) -> String {
     insert_head(
         shell,
         &format!(
@@ -59,7 +173,7 @@ pub(crate) fn link_stylesheet(shell: &str, url: &str) -> String {
 }
 
 /// The app shell for `csr` routes, with the listed paths if any.
-pub(crate) fn app_shell(shell: &str, listed: Option<&str>) -> String {
+fn app_shell(shell: &str, listed: Option<&str>) -> String {
     match listed {
         Some(listed) => insert_head(shell, listed),
         None => shell.to_owned(),
@@ -70,7 +184,7 @@ pub(crate) fn app_shell(shell: &str, listed: Option<&str>) -> String {
 /// paths of each `hydrate` pattern with parameters (`{"/docs/{p}":
 /// ["/docs/a"]}`), or `None` when there is none. Every `<` is written as
 /// `\u003c` so the block cannot end early.
-pub(crate) fn listed_block(routes: &[ExportRoute]) -> Option<String> {
+fn listed_block(routes: &[ExportRoute]) -> Option<String> {
     let listed: BTreeMap<&str, &[String]> = routes
         .iter()
         .filter(|r| r.delivery == Delivery::Hydrate && !r.ssr && r.pattern.contains('{'))
@@ -166,7 +280,7 @@ fn is_module(open_tag: &str) -> bool {
 pub(crate) fn fill_root(shell: &str, inner: &str, prerendered: bool) -> Result<String, Error> {
     if !shell.contains(ROOT) {
         return Err(Error::new(
-            "building production bundle: the static page shell needs an empty serge-root div",
+            "the app shell (index.html) needs an empty serge-root div for its pages",
         ));
     }
     let root = if prerendered {

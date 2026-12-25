@@ -166,6 +166,8 @@ jobs:
         run: |
           cargo build --locked -p serge-cli
           CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-cli/tests/reload.py "$PWD/target/debug/hyve-serge"
+      - name: Write a page while the dev server shows it in Chrome
+        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-cli/tests/dev_pages.py target/debug/hyve-serge
       - name: Verify production bundle and guard in Chrome
         run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 apps/serge-playground/tests/browser/production.py
       - name: Check that pages follow the OS theme without JS and fit 375px in Chrome
