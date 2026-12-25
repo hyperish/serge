@@ -72,7 +72,7 @@ hyve dev --web
 **테스트**:
 
 ```sh
-cargo test --workspace                                   # 네이티브 헤드리스·CPU 스냅샷·CLI·데브 서버 (CLI 테스트가 웹 번들을 빌드하므로 위의 wasm 타깃과 wasm-bindgen CLI 필요)
+cargo test --workspace                                   # 네이티브 헤드리스·CPU 스냅샷·CLI·데브 서버 (CLI 테스트가 웹 번들과 검색이 있는 사이트를 빌드하므로 위의 wasm 타깃과 wasm-bindgen CLI, `cargo install pagefind --version =1.6.0 --locked` 필요)
 cargo test -p serge-playground --features server         # 실제 orbic 서버와 원격·인프로세스 호출
 CHROMEDRIVER=/path/to/chromedriver cargo test -p serge-playground --features server --test backend web_ui_saves_projects_through_the_backend -- --ignored --exact   # Chrome으로 저장 후 SQLite 파일을 다시 열어 검증 (Python 3 필요)
 CHROMEDRIVER=<chromedriver 경로> cargo test --target wasm32-unknown-unknown -p serge --test web   # 헤드리스 Chrome의 DOM
