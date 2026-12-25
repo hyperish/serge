@@ -210,6 +210,68 @@ impl Assets {
     }
 }
 
+/// The first address `/assets/<sha256>/..` in a page or the program that
+/// the bundle has no file for: a `web_asset!` of another crate, whose `web/`
+/// folder no build ships. An address on another server (`https://cdn..`) is
+/// not ours, but one on the site's own `origin` is.
+fn missing_asset(bytes: &[u8], origin: Option<&str>, shipped: &HashSet<&str>) -> Option<String> {
+    const START: &[u8] = b"/assets/";
+    let mut at = 0;
+    while let Some(i) = bytes[at..].windows(START.len()).position(|w| w == START) {
+        let start = at + i;
+        let hash = start + START.len();
+        at = hash;
+        let Some(sha) = bytes.get(hash..hash + 64) else {
+            break;
+        };
+        if !sha.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            || bytes.get(hash + 64) != Some(&b'/')
+        {
+            continue;
+        }
+        let sha = std::str::from_utf8(sha).expect("ASCII");
+        if shipped.contains(sha) {
+            continue;
+        }
+        let host = |b: &u8| b.is_ascii_alphanumeric() || b":/._-".contains(b);
+        let before = &bytes[start.saturating_sub(256)..start];
+        let run = before.iter().rev().take_while(|b| host(b)).count();
+        let before = &before[before.len() - run..];
+        if before.windows(3).any(|w| w == b"://")
+            && !origin.is_some_and(|o| before.ends_with(o.as_bytes()))
+        {
+            continue;
+        }
+        let name = |b: &&u8| b.is_ascii_alphanumeric() || b"._~-".contains(b);
+        let rest = bytes[hash + 65..].iter().take(80).take_while(name);
+        let name: String = rest.map(|b| char::from(*b)).collect();
+        return Some(format!("/assets/{sha}/{name}"));
+    }
+    None
+}
+
+/// Fails when one of `files` (the pages and the program) shows a
+/// `web_asset!` the bundle does not have.
+fn check_assets<'a>(
+    package: &Package,
+    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    assets: &[SergeAsset],
+    origin: Option<&str>,
+) -> Result<(), Error> {
+    let shipped: HashSet<&str> = assets.iter().map(|a| a.sha256.as_str()).collect();
+    for (file, bytes) in files {
+        if let Some(url) = missing_asset(bytes, origin, &shipped) {
+            return Err(failed(format!("{file} names {url}, which is not in the bundle")).hint(
+                format!(
+                    "`web_asset!` takes files of the app's own `web/` folder ({}/web): move the file there and pass the `WebAsset` to the crate that shows it",
+                    package.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn strings(package: &Package, key: &str) -> Result<Vec<String>, Error> {
     let Some(value) = package.delivery.get(key) else {
         return Ok(Vec::new());
@@ -654,6 +716,17 @@ pub fn build_production(
         &["/v1", "/health", "/metrics", "/openapi.json"],
     )
     .map_err(failed)?;
+    let site = crate::site::site(package)?;
+    let pages = checked.pages.iter().map(|(n, b)| (n.as_str(), &b[..]));
+    let program = assets.raw.iter().filter(|(n, _)| n.ends_with(".wasm"));
+    check_assets(
+        package,
+        pages
+            .chain(program.map(|(n, b)| (n.as_str(), &b[..])))
+            .chain(not_found.iter().map(|h| ("404.html", h.as_bytes()))),
+        &m.assets,
+        site.as_ref().map(|s| s.origin.as_str()),
+    )?;
     for a in &m.assets {
         atomic_file(&dir.join(&a.file), &checked.assets[&a.url])?;
     }
@@ -680,7 +753,7 @@ pub fn build_production(
         index.map_or(shell.as_bytes(), |b| b.as_ref()),
     )?;
     atomic_file(&dir.join("serge-bundle.json"), &json)?;
-    let site = match (crate::site::site(package)?, exported) {
+    let site = match (site, exported) {
         (Some(site), Some(result)) => {
             let out = opts
                 .site_dir
@@ -709,6 +782,32 @@ pub fn build_production(
         (None, _) => None,
     };
     Ok(Bundle { dir, site })
+}
+
+#[cfg(test)]
+mod web_asset_tests {
+    use super::{HashSet, missing_asset};
+
+    #[test]
+    fn an_address_without_a_file_is_found() {
+        let (here, gone) = ("a".repeat(64), "b".repeat(64));
+        let shipped = HashSet::from([here.as_str()]);
+        let find = |text: String| missing_asset(text.as_bytes(), Some("https://a.dev"), &shipped);
+        assert_eq!(find(format!("<img src=\"/assets/{here}/a.png\">")), None);
+        assert_eq!(
+            find(format!("/assets/{here}/a.png/assets/{gone}/b.png\"")),
+            Some(format!("/assets/{gone}/b.png"))
+        );
+        // The site's own address is ours, another server's is not.
+        assert!(find(format!("\"https://a.dev/assets/{gone}/og.png\"")).is_some());
+        assert_eq!(
+            find(format!("\"https://cdn.dev/x/assets/{gone}/og.png\"")),
+            None
+        );
+        // Not an address by hash.
+        assert_eq!(find("/assets/logo.png /assets/".into()), None);
+        assert_eq!(find(format!("/assets/{gone}")), None);
+    }
 }
 
 #[cfg(test)]

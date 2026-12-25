@@ -73,6 +73,8 @@ fn measured(n: &NNode) -> bool {
 const MARKERS: f32 = 24.0;
 /// The width of a disclosure's triangle and the space after it.
 const TRIANGLE: f32 = 18.0;
+/// The weight of a disclosure's title, as in `serge.css`.
+const TITLE: u16 = 600;
 
 /// What a box of the layout is.
 #[derive(Clone, Copy)]
@@ -288,7 +290,8 @@ pub(crate) fn layout(tree: &mut Tree, text: &mut TextSystem) -> Vec<(usize, Rect
         match (slots[i], n.kind) {
             (Slot::Run(_, run), _) => size(&n.runs[run].text, max),
             (Slot::Title(_), _) => {
-                let (w, h) = size(n.text(), max.map(|m| (m - TRIANGLE).max(1.0)));
+                let max = max.map(|m| (m - TRIANGLE).max(1.0));
+                let (w, h) = text.measure(n.text(), s.font_px(), TITLE, s.line_height, max);
                 (TRIANGLE + w, h)
             }
             (_, NKind::Widget(Kind::Checkbox)) => {
@@ -573,7 +576,7 @@ fn draw(
             let l = text.layout_ref(
                 n.text(),
                 size,
-                weight,
+                TITLE,
                 line,
                 Some((t.width - TRIANGLE).max(1.0)),
             );

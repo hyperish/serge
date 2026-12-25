@@ -31,7 +31,7 @@ pub use serge_core::{
     PaintCtx, Point, Rect, Role, RouteComponent, RouteParams, ScenePrimitive, TextVariant, View,
     WebAsset, sleep, spawn,
 };
-pub use serge_macros::{component, render_value, ui};
+pub use serge_macros::{component, render_value, ui, web_asset};
 /// Dispatches a macro-checked, capture-free render calculation.
 #[doc(hidden)]
 #[inline(always)]
@@ -418,6 +418,7 @@ pub mod prelude {
         AuthState, Callback, CellHeader, Color, Element, FrameSource, Loading, PaintCtx, Point,
         Rect, RemoteTransport, RequireAuth, Role, Run, SergeApp, SharedRingBuf, TextVariant,
         UiFeature, WebAsset, back, component, feature, location, navigate, px, sleep, spawn, ui,
+        web_asset,
     };
     pub use serge_core::{Head, Icon, native, web};
     pub use serge_style::{Align, Fit, Layout, Overflow, Position, StyleColor, ThemeColor, scale};

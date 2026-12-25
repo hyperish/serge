@@ -89,6 +89,8 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.154"
 base64 = "=0.22.1"
 sha2 = "=0.11.1"
+# Reads an image's size from its header; `heif` is AVIF.
+imagesize = { version = "=0.15.0", default-features = false, features = ["png", "jpeg", "gif", "webp", "heif"] }
 hex = "=0.4.3"
 tempfile = "=3.27.0"
 trybuild = "1.0.119"

@@ -144,6 +144,75 @@ fn every_page_gets_its_title_and_head() {
     clean(&out);
 }
 
+/// The document pages are HTML a reader, a crawler and a screen reader use
+/// without a script: landmarks, one title, a table and an image that keeps
+/// its place. `web_asset!` names files the bundle has, by hash, and puts
+/// only their address in the program.
+#[test]
+fn a_document_page_is_whole_html_and_its_assets_ship() {
+    let out = scratch("content");
+    build(&out);
+    let checked = serge_web_ssr::VerifiedBundle::open(&out, &["/v1"]).unwrap();
+    let shipped = |file: &str| {
+        let bytes = std::fs::read(Path::new("../serge-site/web/img").join(file)).unwrap();
+        let url = format!("/assets/{}/{file}", serge_web_ssr::digest(&bytes));
+        assert_eq!(checked.assets[&url], bytes, "{file}");
+        url
+    };
+    let (picture, card) = (shipped("route.svg"), shipped("card.png"));
+    // Without the marks hydration looks for.
+    let mut html = page(&checked, "/docs/routing");
+    while let Some(at) = html.find(" data-serge-node=\"") {
+        let value = at + " data-serge-node=\"".len();
+        let end = value + html[value..].find('"').unwrap() + 1;
+        html.replace_range(at..end, "");
+    }
+    for want in [
+        r##"<a class="serge-skip-link" href="#content">Skip to content</a>"##,
+        r#"aria-label="Site"><a class="serge-link" href="/">Home</a>"#,
+        r#" id="content">"#,
+        r#"<h1 class="serge-heading">Routing</h1>"#,
+        r#"<h2 class="serge-heading" id="delivery">Delivery</h2>"#,
+        r#"<code class="serge-code">{page}</code>"#,
+        r#"<table aria-label="How a route is delivered">"#,
+        r#"<code class="language-rust">feature()"#,
+    ] {
+        assert!(html.contains(want), "missing {want} in\n{html}");
+    }
+    let image = html.split("<img ").nth(1).expect("an image");
+    let image = &image[..image.find('>').unwrap()];
+    for want in [
+        r#"alt="The address /docs/routing matches"#,
+        r#"width="640" height="160""#,
+        r#"loading="eager""#,
+        &format!(r#"src="{picture}""#),
+    ] {
+        assert!(image.contains(want), "missing {want} in {image}");
+    }
+    let og = format!(r#"<meta property="og:image" content="https://site.serge.example{card}">"#);
+    assert!(html.contains(&og), "{html}");
+    for path in [
+        "/",
+        "/docs",
+        "/docs/install",
+        "/docs/routing",
+        "/about",
+        "/search",
+    ] {
+        let html = page(&checked, path);
+        assert_eq!(html.matches("<h1").count(), 1, "{path}: {html}");
+        assert_eq!(html.matches("<main").count(), 1, "{path}: {html}");
+    }
+    // The hydrated page names the card; the program has not the file.
+    assert!(page(&checked, "/search").contains(&card));
+    let wasm = std::fs::read(out.join("app_bg.wasm")).unwrap();
+    let has = |needle: &[u8]| wasm.windows(needle.len()).any(|w| w == needle);
+    let file = std::fs::read("../serge-site/web/img/card.png").unwrap();
+    assert!(has(card.as_bytes()));
+    assert!(!has(&file[60..160]), "the image is in the program");
+    clean(&out);
+}
+
 /// The site has no exporter executable: its pages come from its library
 /// (`serge::exporter!`). Static pages carry no module script, and the code
 /// only they draw stays out of the wasm; the hydrated page keeps both.
@@ -381,6 +450,14 @@ fn the_dev_server_serves_public_files_at_their_own_addresses() {
     let (status, body) = get(&addr, "/.well-known/security.txt");
     assert!(status.contains(" 200 "), "{status}");
     assert_eq!(String::from_utf8(body).unwrap(), SECURITY_TXT);
+    // And `web_asset!` files by hash, while that is their hash.
+    let card = std::fs::read("../serge-site/web/img/card.png").unwrap();
+    let sha = serge_web_ssr::digest(&card);
+    let (status, body) = get(&addr, &format!("/assets/{sha}/card.png"));
+    assert!(status.contains(" 200 ") && body == card, "{status}");
+    let other = "0".repeat(64);
+    let (status, _) = get(&addr, &format!("/assets/{other}/card.png"));
+    assert!(status.contains(" 404 "), "{status}");
     drop(child.stdin.take());
     let status = child.wait().unwrap();
     let said = reader.join().unwrap();

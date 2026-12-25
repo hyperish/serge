@@ -64,7 +64,7 @@ PROBE = r"""(() => {
       .filter(e => e.getBoundingClientRect().right > doc.clientWidth + 0.5)
       .slice(0, 5).map(e => e.className || e.tagName),
     // A short word on more than one line: a row squeezed its children.
-    broken: [...(root ? root.querySelectorAll('.serge-text, .serge-link, .serge-button') : [])]
+    broken: [...(root ? root.querySelectorAll('.serge-text, .serge-link, .serge-button, .serge-heading, .serge-code, .serge-table-cell') : [])]
       .filter(e => /^\S{1,16}$/.test(e.textContent))
       .filter(e => {
         const range = document.createRange();

@@ -226,11 +226,38 @@ fn content_type(path: &Path) -> &'static str {
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
         "ico" => "image/x-icon",
         "woff2" => "font/woff2",
         "txt" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
+}
+
+/// The file in `dir` that `web_asset!` names `/assets/<sha256>/<name>`: a
+/// development build keeps files at their own paths, without copies by
+/// hash.
+fn asset_for(dir: &Path, path: &str) -> Option<PathBuf> {
+    let (sha, name) = path.strip_prefix("/assets/")?.split_once('/')?;
+    if sha.len() != 64 || name.contains('/') {
+        return None;
+    }
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).ok()?.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(path);
+            } else if entry.file_name() == name
+                && std::fs::read(&path).is_ok_and(|b| serge_web_ssr::digest(&b) == sha)
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
 }
 
 /// `dir` + the request path, refusing to leave `dir`.
@@ -298,7 +325,7 @@ fn handle(
     if path == "/" || path == "/index.html" {
         return serve_index(&stream, dir, namespace);
     }
-    match file_for(dir, &path) {
+    match file_for(dir, &path).or_else(|| asset_for(dir, &path)) {
         Some(f) => {
             let body = std::fs::read(&f)?;
             respond(&stream, "200 OK", content_type(&f), &body)
